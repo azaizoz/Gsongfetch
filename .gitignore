@@ -1,0 +1,6 @@
+# downloads, logs and login cookies: never commit
+data/
+venv/
+__pycache__/
+*cookies*.txt
+albums.txt
