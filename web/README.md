@@ -1,7 +1,7 @@
 # songfetch web app
 
 Personal web front end for songfetch: login, library, album page and player
-(Phase 1). Flask serves the API and the built React frontend from one port,
+(Phase 1), plus add album, preview, job queue and Downloads (Phase 2). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
 Never expose it to the public internet, and never use Tailscale Funnel.
 
@@ -68,8 +68,9 @@ venv/bin/python -m unittest discover -s server/tests -v
 cd web && npm run typecheck && npm run build
 ```
 
-Tests use temp folders and tagged files made with mutagen; they never
-contact YouTube or Deezer.
+Tests use temp folders and tagged files made with mutagen; the Deezer
+lookup and the `run.sh` runner are faked. They never contact YouTube or
+Deezer and never download anything.
 
 ## Configuration
 
@@ -92,3 +93,36 @@ of `albumartist|album|year`. If two files have identical tags, each colliding
 ID gets a short suffix from its path relative to the music folder, so IDs
 never collide. File paths are never taken from user input; stream and cover
 endpoints look IDs up in a fresh scan.
+
+## Phase 2: add album, preview, downloads
+
+Endpoints (all need login; POSTs also need the CSRF token):
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/preview` | Deezer lookup for `{artist, album, year?, genre?}`; writes nothing. Returns cover, tracks, size estimate and warnings (different name found, already queued, already in library, tracks left out). Not found is `200` with `found: false`. |
+| `POST /api/jobs` | Re-runs the lookup server-side, writes the next batch file(s) in `data/batches/` and queues a download job. `409` if every track is already queued or in the library, `422` if not found. |
+| `GET /api/jobs` | Jobs newest-first with progress from the batch files, `data/get_log.jsonl` and `data/verify.jsonl`. |
+| `POST /api/jobs/<id>/retry` | Rerun a paused or failed job's **same** batch. |
+
+Artist/album/year/genre reject `|`, newlines/control characters and a
+leading `#`; year must be four digits. Batch numbers and job IDs are
+server-generated; no path or shell command is built from user input.
+
+Queue state lives in `data/web/jobs.json` (written atomically, survives
+restarts; a job left running/busy is requeued on startup because `get.py`
+skips finished songs). Job logs are in `data/web/logs/<job-id>.log`.
+One job runs at a time, FIFO, as `./run.sh NN` per batch.
+
+States: `queued` waiting its turn; `running` downloading; `busy` a manual
+`./run.sh` holds `data/run.lock`, so the job waits instead of failing;
+`paused` `run.sh` exited 75 (YouTube kept refusing — it already retried
+internally with 20-minute waits before giving up, and the Downloads screen
+says so while it waits); `failed` another error; `done`. Retry reruns the
+same batch: `wishlist.py` skips songs any batch already queued, so adding
+the same album again is refused with `409` — retry is the way back.
+
+To test Phase 2: open the site, **Add album**, enter an artist and album,
+**Find album**, check the preview and warnings, **Confirm request**, then
+watch **Downloads** (it polls while a job is active). When it finishes, the
+album appears in the Library.
