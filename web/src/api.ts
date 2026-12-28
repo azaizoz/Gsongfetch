@@ -97,6 +97,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  review: () => request<ReviewResponse>("/api/review"),
+  reviewAction: (id: string, action: "keep" | "delete") =>
+    request<{ ok: boolean; id: string; action: string }>(
+      `/api/review/${encodeURIComponent(id)}`,
+      { method: "POST", body: JSON.stringify({ action }) },
+    ),
 };
 
 export const formatTime = (seconds: number) => {
@@ -189,3 +195,31 @@ export type Job = {
 };
 
 export type JobsResponse = { jobs: Job[]; activeJobs: number };
+
+export type ReviewItem = {
+  id: string;
+  title: string;
+  artist: string;
+  albumArtist: string;
+  album: string;
+  year: string;
+  genre: string;
+  disc: number;
+  track: number;
+  duration: number;
+  batch: string | null;
+  coverUrl: string | null;
+  streamUrl: string;
+  reason: string;
+  reasons: {
+    soundErr: number | null;
+    verifyState: string | null;
+    videoTitle: string | null;
+    channel: string | null;
+    lengthDiffSec: number | null;
+    expectedDuration: number | null;
+    summary: string;
+  };
+};
+
+export type ReviewResponse = { items: ReviewItem[]; count: number };

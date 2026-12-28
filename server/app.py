@@ -2,6 +2,7 @@
 
 Phase 1: login, library, album page, player.
 Phase 2: add album, preview, job queue, Downloads (server/jobs.py).
+Phase 3: review doubtful downloads, keep/delete (server/review.py).
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -24,6 +25,7 @@ from werkzeug.security import check_password_hash
 
 from .jobs import JobError, JobManager, validate_album_input
 from .library import MIMETYPES, scan_library
+from .review import ReviewError, ReviewManager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = "0.1.0"
@@ -78,6 +80,8 @@ def create_app(overrides=None):
                       runner=cfg.get("JOB_RUNNER"),
                       poll_interval=cfg.get("POLL_INTERVAL", 2.0))
     app.extensions["songfetch_jobs"] = jobs
+    review = ReviewManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"])
+    app.extensions["songfetch_review"] = review
     if cfg.get("START_WORKER", True):
         jobs.start()
     login_attempts = {}  # ip -> [timestamps]
@@ -275,6 +279,41 @@ def create_app(overrides=None):
             return jsonify(job=jobs.retry(job_id))
         except JobError as exc:
             return jsonify(error=exc.message, **exc.extra), exc.status
+
+
+    # -- Phase 3: review ---------------------------------------------
+    @app.get("/api/review")
+    def list_review():
+        denied = require_auth()
+        if denied:
+            return denied
+        items = review.list_items()
+        return jsonify(items=items, count=len(items))
+
+    @app.get("/api/review/<item_id>/stream")
+    def review_stream(item_id):
+        denied = require_auth()
+        if denied:
+            return denied
+        record = review.get(item_id)
+        if not record or not os.path.isfile(record["path"]):
+            return error("not found", 404)
+        response = send_file(record["path"], conditional=True,
+                             mimetype=MIMETYPES.get(record["ext"],
+                                                    "application/octet-stream"))
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.post("/api/review/<item_id>")
+    def decide_review(item_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        body = request.get_json(silent=True) or {}
+        try:
+            return jsonify(review.decide(item_id, body.get("action")))
+        except ReviewError as exc:
+            return error(exc.message, exc.status)
 
     @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(_rest):

@@ -4,6 +4,7 @@ import type { Album } from "./api";
 import { useJobs } from "./hooks/useJobs";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePlayer } from "./hooks/usePlayer";
+import { useReview } from "./hooks/useReview";
 import { AddAlbum } from "./components/AddAlbum";
 import { AlbumPage } from "./components/AlbumPage";
 import { Downloads } from "./components/Downloads";
@@ -11,10 +12,11 @@ import { Icon } from "./components/Icon";
 import { Library } from "./components/Library";
 import { Login } from "./components/Login";
 import { Player } from "./components/Player";
+import { Review } from "./components/Review";
 import { Logo } from "./components/ui";
 import { iconButton, solid } from "./styles";
 
-type View = "Library" | "Album" | "Downloads" | "Add album";
+type View = "Library" | "Album" | "Downloads" | "Review" | "Add album";
 
 export default function App() {
   const [auth, setAuth] = useState<"checking" | "in" | "out">("checking");
@@ -29,6 +31,7 @@ export default function App() {
   const player = usePlayer(notify);
   const library = useLibrary(auth === "in");
   const jobs = useJobs(auth === "in");
+  const review = useReview(auth === "in");
 
   useEffect(() => {
     if (!toast) return;
@@ -115,6 +118,7 @@ export default function App() {
             [
               { label: "Library", icon: "library" },
               { label: "Downloads", icon: "download" },
+              { label: "Review", icon: "review" },
             ] as const
           ).map((item) => {
             const active =
@@ -126,6 +130,7 @@ export default function App() {
                 onClick={() => {
                   if (item.label === "Library") setSearch("");
                   if (item.label === "Downloads") void jobs.reload();
+                  if (item.label === "Review") void review.reload();
                   setView(item.label);
                   window.scrollTo(0, 0);
                 }}
@@ -137,6 +142,11 @@ export default function App() {
                 {item.label === "Downloads" && jobs.activeJobs > 0 && (
                   <span className="rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
                     {jobs.activeJobs}
+                  </span>
+                )}
+                {item.label === "Review" && review.count > 0 && (
+                  <span className="rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
+                    {review.count}
                   </span>
                 )}
               </button>
@@ -241,6 +251,19 @@ export default function App() {
               reload={() => void jobs.reload()}
               notify={notify}
             />
+          ) : view === "Review" ? (
+            <Review
+              items={review.items}
+              loading={review.loading}
+              error={review.error}
+              reload={() => void review.reload()}
+              notify={notify}
+              player={player}
+              onDecided={() => {
+                void review.reload();
+                void library.reload().catch(() => undefined);
+              }}
+            />
           ) : view === "Album" && album ? (
             <AlbumPage album={album} back={() => setView("Library")} player={player} />
           ) : (
@@ -267,6 +290,7 @@ export default function App() {
           [
             { label: "Library", icon: "library" },
             { label: "Downloads", icon: "download" },
+            { label: "Review", icon: "review" },
           ] as const
         ).map((item) => {
           const active =
@@ -278,6 +302,7 @@ export default function App() {
               onClick={() => {
                 if (item.label === "Library") setSearch("");
                 if (item.label === "Downloads") void jobs.reload();
+                if (item.label === "Review") void review.reload();
                 setView(item.label);
                 window.scrollTo(0, 0);
               }}
@@ -289,6 +314,11 @@ export default function App() {
               {item.label === "Downloads" && jobs.activeJobs > 0 && (
                 <span className="absolute right-[calc(50%-26px)] top-1.5 rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
                   {jobs.activeJobs}
+                </span>
+              )}
+              {item.label === "Review" && review.count > 0 && (
+                <span className="absolute right-[calc(50%-26px)] top-1.5 rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
+                  {review.count}
                 </span>
               )}
             </button>
