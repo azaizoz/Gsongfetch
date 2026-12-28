@@ -1,3 +1,5 @@
+import { createTimeout } from "./timeout";
+
 export type Track = {
   id: string;
   title: string;
@@ -40,70 +42,103 @@ export type StatusResponse = {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** True when the request was aborted by our own timeout: the server
+   * never answered, which is NOT the same as "session invalid". */
+  timedOut: boolean;
+  constructor(status: number, message: string, timedOut = false) {
     super(message);
     this.status = status;
+    this.timedOut = timedOut;
   }
 }
 
 let csrfToken = "";
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Every API request is bounded: a server that accepts the connection
+ * but never answers (Tailscale up, PC asleep) must fail fast instead
+ * of hanging the UI. Timeouts per call site below. */
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 8000,
+): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
   if (init.method && init.method !== "GET" && csrfToken) {
     headers.set("X-CSRF-Token", csrfToken);
   }
-  const response = await fetch(path, {
-    ...init,
-    headers,
-    credentials: "same-origin",
-  });
-  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (typeof data.csrfToken === "string") csrfToken = data.csrfToken;
-  if (!response.ok) {
-    throw new ApiError(
-      response.status,
-      typeof data.error === "string" ? data.error : `Request failed (${response.status})`,
-    );
+  const timeout = createTimeout(timeoutMs);
+  try {
+    const response = await fetch(path, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+      signal: timeout.signal,
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof data.csrfToken === "string") csrfToken = data.csrfToken;
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        typeof data.error === "string" ? data.error : `Request failed (${response.status})`,
+      );
+    }
+    return data as T;
+  } catch (err) {
+    if (timeout.timedOut) {
+      throw new ApiError(0, "Your home PC could not be reached.", true);
+    }
+    throw err;
+  } finally {
+    timeout.clear();
   }
-  return data as T;
 }
 
 export const api = {
-  status: () => request<StatusResponse>("/api/status"),
+  // Hard bound 15s; App applies a 3s soft bound for the UI and keeps
+  // listening, so a late "session invalid" answer still reaches login.
+  status: () => request<StatusResponse>("/api/status", {}, 15000),
   login: (password: string) =>
-    request<{ ok: boolean; authenticated: boolean; csrfToken: string }>("/api/login", {
-      method: "POST",
-      body: JSON.stringify({ password }),
-    }),
+    request<{ ok: boolean; authenticated: boolean; csrfToken: string }>(
+      "/api/login",
+      { method: "POST", body: JSON.stringify({ password }) },
+      8000,
+    ),
   logout: () =>
-    request<{ ok: boolean; authenticated: boolean; csrfToken: string }>("/api/logout", {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
-  library: () => request<LibraryResponse>("/api/library"),
+    request<{ ok: boolean; authenticated: boolean; csrfToken: string }>(
+      "/api/logout",
+      { method: "POST", body: JSON.stringify({}) },
+      8000,
+    ),
+  library: () => request<LibraryResponse>("/api/library", {}, 8000),
+  // Preview does a live Deezer lookup server-side, so it gets longer —
+  // but still bounded.
   preview: (data: AlbumRequest) =>
-    request<Preview>("/api/preview", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
-  jobs: () => request<JobsResponse>("/api/jobs"),
+    request<Preview>(
+      "/api/preview",
+      { method: "POST", body: JSON.stringify(data) },
+      20000,
+    ),
+  jobs: () => request<JobsResponse>("/api/jobs", {}, 5000),
+  // Creating a job also does the Deezer lookup server-side.
   createJob: (data: AlbumRequest) =>
-    request<{ job: Job }>("/api/jobs", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
+    request<{ job: Job }>(
+      "/api/jobs",
+      { method: "POST", body: JSON.stringify(data) },
+      20000,
+    ),
   retryJob: (id: string) =>
-    request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
-  review: () => request<ReviewResponse>("/api/review"),
+    request<{ job: Job }>(
+      `/api/jobs/${encodeURIComponent(id)}/retry`,
+      { method: "POST", body: JSON.stringify({}) },
+      8000,
+    ),
+  review: () => request<ReviewResponse>("/api/review", {}, 8000),
   reviewAction: (id: string, action: "keep" | "delete") =>
     request<{ ok: boolean; id: string; action: string }>(
       `/api/review/${encodeURIComponent(id)}`,
       { method: "POST", body: JSON.stringify({ action }) },
+      8000,
     ),
 };
 

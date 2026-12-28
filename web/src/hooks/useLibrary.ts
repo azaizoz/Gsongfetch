@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Album } from "../api";
 
@@ -7,8 +7,11 @@ export function useLibrary(enabled: boolean) {
   const [featuredAlbumId, setFeaturedAlbumId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef<Promise<void> | null>(null);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(() => {
+    if (inFlight.current) return inFlight.current;
+    const run = (async () => {
     setLoading(true);
     setError(null);
     try {
@@ -21,6 +24,12 @@ export function useLibrary(enabled: boolean) {
     } finally {
       setLoading(false);
     }
+    })();
+    inFlight.current = run;
+    void run.catch(() => undefined).finally(() => {
+      if (inFlight.current === run) inFlight.current = null;
+    });
+    return run;
   }, []);
 
   useEffect(() => {

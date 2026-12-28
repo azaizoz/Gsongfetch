@@ -173,8 +173,18 @@ How offline works:
 
 - **App shell:** the service worker precaches `index.html`, the hashed
   JS/CSS bundle, manifest, icons and the self-hosted fonts in a versioned
-  cache. Navigations are network-first with the cached shell as fallback;
-  hashed assets are cache-first. A new worker skips waiting and claims
+  cache. Navigations are cache-first with a timed background
+  revalidation, and hashed assets are cache-first, so the shell renders
+  immediately even when the home PC accepts connections but never
+  answers (Tailscale up, PC asleep). Every request — service worker and
+  page alike — has a short timeout (status 3s soft / 15s hard, most API
+  calls 5–8s, Deezer-backed preview/job creation 20s, download-to-device
+  aborts after 15s without bytes), and boot never blocks the first
+  screen on the network: saved music renders first, server data merges
+  in when it answers. A timeout is treated as "unreachable", never as
+  "session invalid"; only an actual answer from the server sends you
+  to the login screen. After an update, open the app once while the
+  home PC is reachable so the new service worker installs. A new worker skips waiting and claims
   clients, and the page reloads once, so updates never strand you on an
   old shell. The server sends `no-cache` for `/`, `/sw.js` and the
   manifest, immutable caching for hashed `/assets/*`.

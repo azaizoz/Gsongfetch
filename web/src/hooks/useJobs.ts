@@ -9,8 +9,11 @@ export function useJobs(enabled: boolean) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const activeRef = useRef(0);
+  const inFlight = useRef(false);
 
   const reload = useCallback(async () => {
+    if (inFlight.current) return; // never pile up polls on a hanging server
+    inFlight.current = true;
     setLoading(true);
     try {
       const result = await api.jobs();
@@ -21,6 +24,7 @@ export function useJobs(enabled: boolean) {
     } catch {
       setError("Your home PC could not be reached.");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   }, []);

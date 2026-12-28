@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ReviewItem } from "../api";
 
@@ -7,8 +7,11 @@ export function useReview(enabled: boolean) {
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   const reload = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     try {
       const result = await api.review();
@@ -17,6 +20,7 @@ export function useReview(enabled: boolean) {
     } catch {
       setError("Your home PC could not be reached.");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   }, []);

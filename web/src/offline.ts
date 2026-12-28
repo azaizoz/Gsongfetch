@@ -10,6 +10,7 @@
  */
 import type { Album, Track } from "./api";
 import { friendlySaveError } from "./offlineLogic";
+import { createTimeout } from "./timeout";
 
 export type SavedAlbumMeta = {
   id: string;
@@ -161,28 +162,45 @@ export async function deleteSavedTrack(trackId: string): Promise<void> {
 }
 
 async function fetchBlob(url: string, onBytes?: (bytes: number) => void): Promise<Blob> {
-  const response = await fetch(url, { credentials: "same-origin" });
-  if (!response.ok) {
-    throw new Error(
-      response.status === 401
-        ? "Your session expired. Sign in again, then save the album."
-        : "Your home PC could not send this track. Try again.",
-    );
+  // Stall-aware bound: abort if no bytes arrive for 15s (headers count
+  // as the first chunk). A slow-but-moving transfer over Tailscale is
+  // fine; a server that accepts and never answers is not.
+  const timeout = createTimeout(15000);
+  try {
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      signal: timeout.signal,
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 401
+          ? "Your session expired. Sign in again, then save the album."
+          : "Your home PC could not send this track. Try again.",
+      );
+    }
+    if (!response.body) return await response.blob();
+    const reader = response.body.getReader();
+    const chunks: BlobPart[] = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      timeout.reset();
+      chunks.push(value);
+      received += value.byteLength;
+      onBytes?.(received);
+    }
+    return new Blob(chunks, {
+      type: response.headers.get("Content-Type") ?? "application/octet-stream",
+    });
+  } catch (err) {
+    if (timeout.timedOut) {
+      throw new Error("Your home PC stopped answering. Check it is awake and try again.");
+    }
+    throw err;
+  } finally {
+    timeout.clear();
   }
-  if (!response.body || !onBytes) return response.blob();
-  const reader = response.body.getReader();
-  const chunks: BlobPart[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.byteLength;
-    onBytes(received);
-  }
-  return new Blob(chunks, {
-    type: response.headers.get("Content-Type") ?? "application/octet-stream",
-  });
 }
 
 function albumRecord(album: Album, cover: Blob | null): AlbumRecord {

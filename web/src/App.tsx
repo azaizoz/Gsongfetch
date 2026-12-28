@@ -31,16 +31,29 @@ export default function App() {
   // "offline" = saved-music mode without a server session, either because
   // the home PC is unreachable (reachable=false) or because the session
   // expired / the user chose saved music from the login screen.
-  const [auth, setAuth] = useState<"checking" | "in" | "out" | "offline">("checking");
-  const [reachable, setReachable] = useState(true);
+  // Boot NEVER blocks on the network: the shell and saved music render
+  // immediately in offline mode while /api/status is checked in the
+  // background. A server that accepts connections but never answers
+  // (Tailscale up, PC asleep) therefore cannot hang the first screen.
+  const [auth, setAuth] = useState<"in" | "out" | "offline">("offline");
+  const [reachable, setReachable] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [queueBusy, setQueueBusy] = useState(false);
-  const [view, setView] = useState<View>("Library");
+  const [view, setView] = useState<View>("Offline");
   const [albumId, setAlbumId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const authRef = useRef(auth);
   authRef.current = auth;
+  const statusInFlight = useRef<Promise<boolean> | null>(null);
+  // True until the first status answer (or soft timeout): an online
+  // answer then lands on Library; a late answer must not yank the
+  // user away from saved music they already opened.
+  const bootPending = useRef(true);
+  // User explicitly chose saved music from the login screen: a later
+  // "session invalid" answer must not yank them back to login.
+  const explicitOffline = useRef(false);
 
   const notify = useCallback((message: string) => setToast(message), []);
   const player = usePlayer(notify);
@@ -55,26 +68,59 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const checkConnection = useCallback(async (): Promise<boolean> => {
-    try {
-      const status = await api.status();
-      setReachable(true);
-      setQueueBusy(status.queueBusy);
-      if (status.authenticated) {
-        if (authRef.current === "offline") {
-          notify("Back online — your home PC is reachable.");
+  const checkConnection = useCallback((): Promise<boolean> => {
+    // One status request at a time: polls and retries never pile up
+    // hanging requests on an unresponsive server.
+    if (statusInFlight.current) return statusInFlight.current;
+    const run = (async (): Promise<boolean> => {
+      // Soft bound: if the server has not answered within 3s, treat it
+      // as unreachable for the UI (saved music, no login wall) but keep
+      // listening — api.status() itself is hard-bounded at 15s, and a
+      // late answer still applies: authenticated goes online, and
+      // "session invalid" goes to login. A timeout alone never does.
+      const softTimer = window.setTimeout(() => {
+        bootPending.current = false;
+        setChecking(false);
+        setReachable(false);
+        if (authRef.current !== "in") setAuth("offline");
+      }, 3000);
+      try {
+        const status = await api.status();
+        window.clearTimeout(softTimer);
+        setChecking(false);
+        setReachable(true);
+        setQueueBusy(status.queueBusy);
+        if (status.authenticated) {
+          explicitOffline.current = false;
+          if (authRef.current === "offline" && !bootPending.current) {
+            notify("Back online — your home PC is reachable.");
+          }
+          if (bootPending.current) setView("Library");
+          setAuth("in");
+        } else if (
+          authRef.current === "in" ||
+          (authRef.current === "offline" && !explicitOffline.current)
+        ) {
+          // The server ANSWERED that the session is invalid: login is
+          // required for server data (saved music stays one tap away).
+          setAuth("out");
         }
-        setAuth("in");
-      } else if (authRef.current === "in" || authRef.current === "checking") {
-        setAuth("out");
+        bootPending.current = false;
+        return true;
+      } catch {
+        window.clearTimeout(softTimer);
+        bootPending.current = false;
+        setChecking(false);
+        setReachable(false);
+        if (authRef.current !== "in") setAuth("offline");
+        return false;
       }
-      return true;
-    } catch {
-      setReachable(false);
-      if (authRef.current === "checking") setView("Offline");
-      if (authRef.current !== "in") setAuth("offline");
-      return false;
-    }
+    })();
+    statusInFlight.current = run;
+    void run.finally(() => {
+      if (statusInFlight.current === run) statusInFlight.current = null;
+    });
+    return run;
   }, [notify]);
 
   useEffect(() => {
@@ -131,16 +177,6 @@ export default function App() {
     setAuth("out");
   }
 
-  if (auth === "checking") {
-    return (
-      <main className="grid min-h-dvh place-items-center p-4">
-        <div className="flex flex-col items-center gap-4">
-          <Logo />
-          <p className="text-sm text-muted">Connecting to your home PC…</p>
-        </div>
-      </main>
-    );
-  }
   if (auth === "out") {
     return (
       <Login
@@ -149,6 +185,7 @@ export default function App() {
           setAuth("in");
         }}
         onOffline={() => {
+          explicitOffline.current = true;
           setView("Offline");
           setAuth("offline");
         }}
@@ -227,9 +264,11 @@ export default function App() {
                   ? queueBusy
                     ? "Connected · download running"
                     : "Connected"
-                  : reachable
-                    ? "Signed out · saved music only"
-                    : "Unreachable · saved music only"}
+                  : checking
+                    ? "Connecting…"
+                    : reachable
+                      ? "Signed out · saved music only"
+                      : "Unreachable · saved music only"}
               </span>
             </span>
             <span
@@ -336,9 +375,11 @@ export default function App() {
             <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel px-3 py-1.5 text-sm">
               <span className="flex items-center gap-2">
                 <Icon name="alert" size={17} />
-                {reachable
-                  ? "You're signed out. Saved music still plays; sign in for your library."
-                  : "Home PC is unreachable. Saved tracks are still available."}
+                {checking
+                  ? "Connecting to your home PC… Saved tracks are available now."
+                  : reachable
+                    ? "You're signed out. Saved music still plays; sign in for your library."
+                    : "Home PC is unreachable. Saved tracks are still available."}
               </span>
               {reachable ? (
                 <button className={outline} onClick={() => setAuth("out")}>
