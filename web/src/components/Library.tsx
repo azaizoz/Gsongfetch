@@ -84,17 +84,20 @@ export function Library({
               <div className="absolute inset-0 -z-20">
                 <AlbumArt album={featured} hero />
               </div>
-              {/* Dark scrim keeps the artist/year line readable over any cover:
-                  white text on this overlay is well above 4.5:1 contrast. */}
-              <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/85 via-black/60 to-black/25" />
-              <div className="relative flex min-h-[237px] flex-col items-start justify-center px-5 py-6 sm:min-h-[263px] sm:px-8 lg:min-h-[274px] lg:px-9">
+              {/* Strong scrim + dark panel behind the text: covers can be
+                  bright exactly where the artist/year line sits on desktop,
+                  so the line never relies on the artwork being dark. */}
+              <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/90 via-black/70 to-black/35" />
+              <div className="absolute inset-0 -z-10 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
+              <div className="relative flex min-h-[237px] flex-col items-start justify-center px-4 py-5 sm:min-h-[263px] sm:px-6 lg:min-h-[274px] lg:px-7">
+               <div className="max-w-full rounded-2xl bg-black/65 px-5 py-5 shadow-2xl backdrop-blur-md sm:px-6">
                 <span className="mb-3 inline-flex items-center gap-2 rounded-md border border-white/25 bg-black/60 px-2.5 py-1.5 text-xs font-bold uppercase tracking-[.14em] text-white">
                   <span className="size-1.5 rounded-full bg-lime" /> Featured album
                 </span>
                 <h2 className="font-display text-[46px] font-extrabold leading-none tracking-[-.065em] text-white [text-shadow:0_2px_18px_rgb(0_0_0/70%)] sm:text-[58px]">
                   {featured.title}
                 </h2>
-                <p className="mt-2 text-sm font-semibold text-white [text-shadow:0_1px_10px_rgb(0_0_0/80%)] sm:text-base">
+                <p className="mt-2 text-sm font-semibold text-white [text-shadow:0_1px_10px_rgb(0_0_0/80%)] sm:text-[16px]">
                   {featured.artist}
                   {featured.year && (
                     <>
@@ -121,6 +124,7 @@ export function Library({
                     View album <Icon name="right" size={15} />
                   </button>
                 </div>
+               </div>
               </div>
             </section>
           )}
