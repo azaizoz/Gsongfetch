@@ -23,6 +23,7 @@ YTDLP = os.path.join(ROOT, 'venv/bin/yt-dlp')
 # YouTube's caps per hour, by yt-dlp's wiki: about 300 videos as a guest, about 2000 with an account.
 # Optional: your own login, exported to data/cookies.txt, downloads 3 songs at once (see README).
 COOKIES = os.path.join(DATA, 'cookies.txt')
+ADDED = os.path.join(DATA, 'added.jsonl')   # final path of every file `add` moves, append-only
 LOGIN = os.path.exists(COOKIES)
 WORKERS, PACE = (3, 5.5) if LOGIN else (1, 13.0)      # PACE = seconds between two video requests, all workers together
 LAST, PACELOCK, LOCK, SLOT = [None], threading.Lock(), threading.Lock(), threading.local()
@@ -260,7 +261,10 @@ def add(nn):
         name, k = base + '.m4a', 2
         while os.path.exists(os.path.join(d, name)):
             name, k = '%s (%d).m4a' % (base, k), k + 1
-        shutil.move(r['file'], os.path.join(d, name))
+        dest = os.path.join(d, name)
+        shutil.move(r['file'], dest)
+        append(ADDED, dict(id=r['id'], batch=nn, st='music' if good else 'review',
+                           path=dest, when=time.strftime('%F %T')))
         n['music' if good else 'review'] += 1
     print('batch %s: %d songs to %s, %d to %s' % (nn, n['music'], MUSIC, n['review'], REVIEW))
 
