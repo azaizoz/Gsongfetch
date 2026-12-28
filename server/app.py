@@ -1,0 +1,264 @@
+"""songfetch web app: Flask API + built frontend, one port, Tailscale only.
+
+Phase 1: login, library, album page, player. The server binds 127.0.0.1;
+Tailscale Serve provides the HTTPS front door. Never expose it publicly.
+
+Configuration (environment, see web/README.md):
+  SONGFETCH_PASSWORD_HASH   werkzeug hash, written by server/set_password.py
+  SONGFETCH_SESSION_SECRET  cookie signing secret, same file
+  SONGFETCH_DATA            data folder (default: <repo>/data)
+  SONGFETCH_MUSIC           music folder (default: $SONGFETCH_DATA/music)
+  SONGFETCH_PORT            default 8770
+"""
+import fcntl
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from datetime import timedelta
+
+from flask import Flask, jsonify, request, send_file, send_from_directory, session
+from werkzeug.security import check_password_hash
+
+from .library import MIMETYPES, scan_library
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VERSION = "0.1.0"
+LOGIN_LIMIT = 5          # attempts per minute per IP
+LOGIN_WINDOW = 60.0
+
+CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+       "font-src 'self' https://fonts.gstatic.com; script-src 'self'; "
+       "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
+       "form-action 'self'")
+
+
+def _config(overrides=None):
+    data_dir = os.path.abspath(os.environ.get("SONGFETCH_DATA")
+                               or os.path.join(ROOT, "data"))
+    cfg = {
+        "PASSWORD_HASH": os.environ.get("SONGFETCH_PASSWORD_HASH") or None,
+        "SESSION_SECRET": os.environ.get("SONGFETCH_SESSION_SECRET") or None,
+        "DATA_DIR": data_dir,
+        "MUSIC_DIR": os.path.abspath(os.environ.get("SONGFETCH_MUSIC")
+                                     or os.path.join(data_dir, "music")),
+        "WEB_DIST": os.path.join(ROOT, "web", "dist"),
+        "PORT": int(os.environ.get("SONGFETCH_PORT") or 8770),
+    }
+    if overrides:
+        cfg.update(overrides)
+    return cfg
+
+
+def create_app(overrides=None):
+    cfg = _config(overrides)
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=cfg["SESSION_SECRET"] or secrets.token_hex(32),
+        SESSION_COOKIE_NAME="songfetch_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_PATH="/",
+        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+        MAX_CONTENT_LENGTH=64 * 1024,
+    )
+    app.extensions["songfetch"] = cfg
+    login_attempts = {}  # ip -> [timestamps]
+
+    # -- helpers ---------------------------------------------------------
+    def error(message, status):
+        return jsonify(error=message), status
+
+    def authenticated():
+        return bool(session.get("auth"))
+
+    def require_auth():
+        if not authenticated():
+            return error("login required", 401)
+        return None
+
+    def csrf_token():
+        token = session.get("csrf")
+        if not token:
+            token = secrets.token_urlsafe(32)
+            session["csrf"] = token
+        return token
+
+    def set_csrf_cookie(response, token):
+        response.set_cookie("csrf_token", token, httponly=False, secure=True,
+                            samesite="Lax", path="/",
+                            max_age=30 * 24 * 3600)
+        return response
+
+    def check_csrf():
+        header = request.headers.get("X-CSRF-Token", "")
+        cookie = request.cookies.get("csrf_token", "")
+        expected = session.get("csrf", "")
+        if not header or not cookie or not expected:
+            return False
+        return (hmac.compare_digest(header, cookie)
+                and hmac.compare_digest(header, expected))
+
+    def queue_busy():
+        lock_path = os.path.join(cfg["DATA_DIR"], "run.lock")
+        if not os.path.exists(lock_path):
+            return False
+        try:
+            with open(lock_path, "r+") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    return True
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                return False
+        except OSError:
+            return False
+
+    @app.after_request
+    def security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    # -- API -------------------------------------------------------------
+    @app.get("/api/status")
+    def status():
+        token = csrf_token()
+        response = jsonify(ok=True, authenticated=authenticated(),
+                           queueBusy=queue_busy(), version=VERSION,
+                           csrfToken=token)
+        return set_csrf_cookie(response, token)
+
+    @app.post("/api/login")
+    def login():
+        if not cfg["PASSWORD_HASH"]:
+            return error("password not set", 503)
+        now = time.monotonic()
+        ip = request.remote_addr or "unknown"
+        attempts = [t for t in login_attempts.get(ip, [])
+                    if now - t < LOGIN_WINDOW]
+        if len(attempts) >= LOGIN_LIMIT:
+            login_attempts[ip] = attempts
+            return error("too many attempts, wait a minute", 429)
+        attempts.append(now)
+        login_attempts[ip] = attempts
+        body = request.get_json(silent=True) or {}
+        password = body.get("password")
+        if not isinstance(password, str) or not password:
+            return error("wrong password", 401)
+        try:
+            ok = check_password_hash(cfg["PASSWORD_HASH"], password)
+        except Exception:
+            ok = False
+        if not ok:
+            return error("wrong password", 401)
+        login_attempts.pop(ip, None)
+        session.clear()
+        session["auth"] = True
+        session.permanent = True
+        token = csrf_token()
+        response = jsonify(ok=True, authenticated=True, csrfToken=token)
+        return set_csrf_cookie(response, token)
+
+    @app.post("/api/logout")
+    def logout():
+        denied = require_auth()
+        if denied:
+            return denied
+        if not check_csrf():
+            return error("bad csrf token", 403)
+        session.clear()
+        token = csrf_token()
+        response = jsonify(ok=True, authenticated=False, csrfToken=token)
+        return set_csrf_cookie(response, token)
+
+    @app.get("/api/library")
+    def library():
+        denied = require_auth()
+        if denied:
+            return denied
+        albums, featured, _index = scan_library(cfg["MUSIC_DIR"])
+        return jsonify(albums=albums, featuredAlbumId=featured)
+
+    @app.get("/api/stream/<track_id>")
+    def stream(track_id):
+        denied = require_auth()
+        if denied:
+            return denied
+        _albums, _featured, index = scan_library(cfg["MUSIC_DIR"])
+        record = index.get(track_id)
+        if not record or record["kind"] != "track" or not os.path.isfile(record["path"]):
+            return error("not found", 404)
+        response = send_file(record["path"], conditional=True,
+                             mimetype=MIMETYPES.get(record["ext"],
+                                                    "application/octet-stream"))
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        return response
+
+    @app.get("/api/cover/<item_id>")
+    def cover(item_id):
+        denied = require_auth()
+        if denied:
+            return denied
+        _albums, _featured, index = scan_library(cfg["MUSIC_DIR"])
+        record = index.get(item_id)
+        if not record or not record.get("cover"):
+            return error("not found", 404)
+        data, mimetype = record["cover"]
+        etag = hashlib.sha256(data).hexdigest()
+        if request.headers.get("If-None-Match", "").strip('"') == etag:
+            return "", 304
+        from io import BytesIO
+
+        response = send_file(BytesIO(data), mimetype=mimetype)
+        response.headers["ETag"] = '"%s"' % etag
+        response.headers["Cache-Control"] = "private, max-age=86400"
+        return response
+
+    @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    def api_not_found(_rest):
+        return error("not found", 404)
+
+    # -- frontend --------------------------------------------------------
+    @app.get("/")
+    def index_page():
+        return _serve_frontend("index.html")
+
+    @app.get("/<path:path>")
+    def spa(path):
+        dist = cfg["WEB_DIST"]
+        candidate = os.path.normpath(os.path.join(dist, path))
+        if (candidate.startswith(os.path.abspath(dist) + os.sep)
+                and os.path.isfile(candidate)):
+            return send_from_directory(dist, path)
+        return _serve_frontend("index.html")
+
+    def _serve_frontend(name):
+        dist = cfg["WEB_DIST"]
+        if not os.path.isfile(os.path.join(dist, name)):
+            return error("frontend not built: run the web build (see web/README.md)", 503)
+        response = send_from_directory(dist, name)
+        if name == "index.html":
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    return app
+
+
+def main():
+    cfg = _config()
+    app = create_app()
+    from waitress import serve
+
+    print("songfetch web on http://127.0.0.1:%d (Tailscale Serve provides HTTPS)"
+          % cfg["PORT"], flush=True)
+    serve(app, host="127.0.0.1", port=cfg["PORT"], threads=8)
+
+
+if __name__ == "__main__":
+    main()

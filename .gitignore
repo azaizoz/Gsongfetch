@@ -4,3 +4,7 @@ venv/
 __pycache__/
 *cookies*.txt
 albums.txt
+
+# web app
+web/node_modules/
+web/dist/
