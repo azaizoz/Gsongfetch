@@ -3,6 +3,8 @@
 Phase 1: login, library, album page, player.
 Phase 2: add album, preview, job queue, Downloads (server/jobs.py).
 Phase 3: review doubtful downloads, keep/delete (server/review.py).
+Phase 4: PWA shell (manifest, service worker, self-hosted fonts) and
+offline saved music in the browser (IndexedDB); no new API endpoints.
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -32,10 +34,14 @@ VERSION = "0.1.0"
 LOGIN_LIMIT = 5          # attempts per minute per IP
 LOGIN_WINDOW = 60.0
 
+# Phase 4: fonts are self-hosted, so no Google origins remain. blob: is
+# for saved-music playback/artwork; worker-src/manifest-src pin the PWA
+# service worker and manifest to this origin.
 CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn-images.dzcdn.net https://e-cdns-images.dzcdn.net; "
        "media-src 'self' blob:; "
-       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src 'self' https://fonts.gstatic.com; script-src 'self'; "
+       "style-src 'self' 'unsafe-inline'; "
+       "font-src 'self'; script-src 'self'; "
+       "worker-src 'self'; manifest-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
        "form-action 'self'")
 
@@ -324,20 +330,45 @@ def create_app(overrides=None):
     def index_page():
         return _serve_frontend("index.html")
 
+    @app.get("/sw.js")
+    def service_worker():
+        # The worker script itself must never be cached, or updates strand
+        # users on an old shell. Service-Worker-Allowed pins its scope.
+        response = _serve_frontend("sw.js", mimetype="text/javascript")
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers["Service-Worker-Allowed"] = "/"
+        return response
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        response = _serve_frontend(
+            "manifest.webmanifest", mimetype="application/manifest+json")
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     @app.get("/<path:path>")
     def spa(path):
         dist = cfg["WEB_DIST"]
         candidate = os.path.normpath(os.path.join(dist, path))
         if (candidate.startswith(os.path.abspath(dist) + os.sep)
                 and os.path.isfile(candidate)):
-            return send_from_directory(dist, path)
+            response = send_from_directory(dist, path)
+            if path.startswith("assets/"):
+                # Hashed bundle files are immutable per build.
+                response.headers["Cache-Control"] = (
+                    "public, max-age=31536000, immutable")
+            elif path.startswith(("fonts/", "icons/")):
+                response.headers["Cache-Control"] = "public, max-age=2592000"
+            return response
         return _serve_frontend("index.html")
 
-    def _serve_frontend(name):
+    def _serve_frontend(name, mimetype=None):
         dist = cfg["WEB_DIST"]
         if not os.path.isfile(os.path.join(dist, name)):
             return error("frontend not built: run the web build (see web/README.md)", 503)
-        response = send_from_directory(dist, name)
+        response = send_from_directory(dist, name, mimetype=mimetype)
         if name == "index.html":
             response.headers["Cache-Control"] = "no-cache"
         return response
