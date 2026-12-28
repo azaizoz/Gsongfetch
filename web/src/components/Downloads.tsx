@@ -93,6 +93,10 @@ export function Downloads({
           {jobs.map((job) => {
             const open = openId === job.id;
             const progress = job.progress;
+            const doneWithErrors = job.displayState === "done_with_errors";
+            const canRetry =
+              job.state === "paused" || job.state === "failed" ||
+              doneWithErrors;
             return (
               <article
                 key={job.id}
@@ -121,7 +125,11 @@ export function Downloads({
                       {job.year ? ` · ${job.year}` : ""}
                     </span>
                   </span>
-                  <Badge>{STATE_LABEL[job.state]}</Badge>
+                  <Badge>
+                    {doneWithErrors
+                      ? "Done with errors"
+                      : STATE_LABEL[job.state]}
+                  </Badge>
                   <Icon name={open ? "up" : "down"} size={17} />
                 </button>
                 <div className="my-3 flex items-center gap-3">
@@ -144,6 +152,8 @@ export function Downloads({
                 </div>
                 <p className="text-sm text-muted">
                   {progress.ok} of {progress.total} downloaded
+                  {progress.error > 0 &&
+                    ` · ${progress.error} error${progress.error === 1 ? "" : "s"}`}
                   {progress.nomatch > 0 &&
                     ` · ${progress.nomatch} no match`}
                   {progress.verifiedReview + progress.verifiedBad > 0 &&
@@ -162,6 +172,16 @@ export function Downloads({
                     <Icon name="alert" size={17} /> Download failed. Press
                     Retry to run the same batch again.
                   </p>
+                )}
+                {canRetry && (
+                  <button
+                    onClick={() => retry(job)}
+                    disabled={retrying === job.id}
+                    className={`${outline} mt-3`}
+                  >
+                    <Icon name="download" size={17} />
+                    {retrying === job.id ? "Queueing…" : "Retry download"}
+                  </button>
                 )}
                 {open && (
                   <>
@@ -182,16 +202,6 @@ export function Downloads({
                         </div>
                       ))}
                     </div>
-                    {(job.state === "paused" || job.state === "failed") && (
-                      <button
-                        onClick={() => retry(job)}
-                        disabled={retrying === job.id}
-                        className={`${outline} mt-3`}
-                      >
-                        <Icon name="download" size={17} />
-                        {retrying === job.id ? "Queueing…" : "Retry download"}
-                      </button>
-                    )}
                   </>
                 )}
               </article>

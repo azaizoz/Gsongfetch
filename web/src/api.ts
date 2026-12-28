@@ -210,6 +210,9 @@ export type Job = {
   matchedAlbum: string | null;
   batches: string[];
   state: JobState;
+  displayState: JobState | "done_with_errors";
+  hasErrors: boolean;
+  errorCount: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

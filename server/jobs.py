@@ -257,8 +257,12 @@ class JobManager:
             job = next((j for j in self._jobs if j["id"] == job_id), None)
             if job is None:
                 raise JobError(404, "job not found")
-            if job["state"] not in ("paused", "failed"):
-                raise JobError(409, "only a paused or failed download "
+            done_with_errors = (
+                job["state"] == "done"
+                and self._progress(job)["error"] > 0)
+            if job["state"] not in ("paused", "failed")                     and not done_with_errors:
+                raise JobError(409, "only a paused, failed or "
+                                    "done-with-errors download "
                                     "can be retried")
             job["state"] = "queued"
             job["error"] = None
@@ -278,7 +282,7 @@ class JobManager:
             return sum(1 for j in self._jobs if j["state"] in ACTIVE_STATES)
 
     # -- progress --------------------------------------------------------
-    def job_view(self, job):
+    def _progress(self, job):
         rows = []
         for batch in job["batches"]:
             if BATCH_RE.match(batch):
@@ -330,12 +334,14 @@ class JobManager:
                            "status": status})
         total = len(rows)
         finished = counts["ok"] + counts["nomatch"]
-        view = dict(job)
-        view["progress"] = {
+        # A track only counts as an error while its latest state is
+        # error and no verify row superseded it (status "error").
+        error_count = sum(1 for t in tracks if t["status"] == "error")
+        return {
             "total": total,
             "ok": counts["ok"],
             "nomatch": counts["nomatch"],
-            "error": counts["error"],
+            "error": error_count,
             "todo": counts["todo"],
             "verifiedOk": counts["verifiedOk"],
             "verifiedReview": counts["verifiedReview"],
@@ -344,10 +350,21 @@ class JobManager:
             "currentSong": last_song,
             "tracks": tracks,
         }
-        view["note"] = self._note(job)
+
+    def job_view(self, job):
+        progress = self._progress(job)
+        view = dict(job)
+        view["progress"] = progress
+        view["errorCount"] = progress["error"]
+        view["hasErrors"] = progress["error"] > 0
+        view["displayState"] = (
+            "done_with_errors"
+            if job["state"] == "done" and view["hasErrors"]
+            else job["state"])
+        view["note"] = self._note(job, progress["error"])
         return view
 
-    def _note(self, job):
+    def _note(self, job, error_count=0):
         if job["state"] == "busy":
             return ("Waiting: another download (started by hand) is "
                     "running on your home PC.")
@@ -355,6 +372,9 @@ class JobManager:
             return ("Paused: YouTube kept refusing requests. Songs already "
                     "downloaded are kept; press Retry to continue the "
                     "same batch.")
+        if job["state"] == "done" and error_count:
+            return ("%d song(s) could not be downloaded. Press Retry "
+                    "to fetch only the missing songs." % error_count)
         if job["state"] == "running":
             tail = self._log_tail(job["id"], lines=5)
             if "waiting 20 minutes" in tail:

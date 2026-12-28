@@ -101,9 +101,10 @@ export function Badge({ children }: { children: ReactNode }) {
   const good = ["Done", "Saved", "Connected", "Downloading"].includes(
     String(children),
   );
+  const warn = String(children) === "Done with errors";
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-bold ${good ? "bg-lime/10 text-lime" : "bg-white/8 text-ink"}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-bold ${good ? "bg-lime/10 text-lime" : warn ? "bg-amber-400/10 text-amber-300" : "bg-white/8 text-ink"}`}
     >
       <span className="size-1.5 rounded-full bg-current" />
       {children}

@@ -250,6 +250,48 @@ class JobsTest(unittest.TestCase):
         self.manager.run_job(self.manager._next_queued())
         self.assertEqual(self.manager.list_jobs()[0]["state"], "failed")
 
+    def test_done_with_errors_view_and_retry(self):
+        job = self.create_job()
+        with open(os.path.join(self.data, "get_log.jsonl"), "w") as handle:
+            for row in ({"id": "dz100", "batch": "01", "st": "ok",
+                         "song": "Artist - Song 1"},
+                        {"id": "dz101", "batch": "01", "st": "ok",
+                         "song": "Artist - Song 2"},
+                        {"id": "dz102", "batch": "01", "st": "error",
+                         "song": "Artist - Song 3"}):
+                handle.write(json.dumps(row) + "\n")
+        self.manager.run_job(self.manager._next_queued())
+        view = self.manager.list_jobs()[0]
+        self.assertEqual(view["state"], "done")
+        self.assertEqual(view["displayState"], "done_with_errors")
+        self.assertTrue(view["hasErrors"])
+        self.assertEqual(view["errorCount"], 1)
+        self.assertEqual((view["progress"]["ok"],
+                          view["progress"]["total"],
+                          view["progress"]["error"]), (2, 3, 1))
+        self.assertIn("Retry", view["note"])
+        response = self.post("/api/jobs/%s/retry" % job["id"])
+        self.assertEqual(response.status_code, 200)
+        retried = response.get_json()["job"]
+        self.assertEqual(retried["state"], "queued")
+        self.assertEqual(retried["batches"], ["01"])
+        # The rerun fetches the missing song; its ok row supersedes
+        # the earlier error, so the job becomes a clean Done.
+        with open(os.path.join(self.data, "get_log.jsonl"), "a") as handle:
+            handle.write(json.dumps(
+                {"id": "dz102", "batch": "01", "st": "ok",
+                 "song": "Artist - Song 3"}) + "\n")
+        self.manager.run_job(self.manager._next_queued())
+        self.assertEqual(self.runner_calls, ["01", "01"])
+        view = self.manager.list_jobs()[0]
+        self.assertEqual(view["displayState"], "done")
+        self.assertFalse(view["hasErrors"])
+        self.assertEqual(view["errorCount"], 0)
+        self.assertEqual(view["progress"]["ok"], 3)
+        # A clean done job still cannot be retried.
+        response = self.post("/api/jobs/%s/retry" % job["id"])
+        self.assertEqual(response.status_code, 409)
+
     def test_restart_recovery_requeues(self):
         job = self.create_job()
         path = os.path.join(self.data, "web", "jobs.json")
