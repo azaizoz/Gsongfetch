@@ -1,6 +1,8 @@
 """songfetch web app: Flask API + built frontend, one port, Tailscale only.
 
-Phase 1: login, library, album page, player. The server binds 127.0.0.1;
+Phase 1: login, library, album page, player.
+Phase 2: add album, preview, job queue, Downloads (server/jobs.py).
+The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
 Configuration (environment, see web/README.md):
@@ -10,7 +12,6 @@ Configuration (environment, see web/README.md):
   SONGFETCH_MUSIC           music folder (default: $SONGFETCH_DATA/music)
   SONGFETCH_PORT            default 8770
 """
-import fcntl
 import hashlib
 import hmac
 import os
@@ -21,6 +22,7 @@ from datetime import timedelta
 from flask import Flask, jsonify, request, send_file, send_from_directory, session
 from werkzeug.security import check_password_hash
 
+from .jobs import JobError, JobManager, validate_album_input
 from .library import MIMETYPES, scan_library
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,7 +30,8 @@ VERSION = "0.1.0"
 LOGIN_LIMIT = 5          # attempts per minute per IP
 LOGIN_WINDOW = 60.0
 
-CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://e-cdns-images.dzcdn.net; "
+       "media-src 'self' blob:; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
@@ -46,6 +49,10 @@ def _config(overrides=None):
                                      or os.path.join(data_dir, "music")),
         "WEB_DIST": os.path.join(ROOT, "web", "dist"),
         "PORT": int(os.environ.get("SONGFETCH_PORT") or 8770),
+        "LOOKUP_FN": None,
+        "JOB_RUNNER": None,
+        "START_WORKER": True,
+        "POLL_INTERVAL": 2.0,
     }
     if overrides:
         cfg.update(overrides)
@@ -66,6 +73,13 @@ def create_app(overrides=None):
         MAX_CONTENT_LENGTH=64 * 1024,
     )
     app.extensions["songfetch"] = cfg
+    jobs = JobManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"],
+                      lookup_fn=cfg.get("LOOKUP_FN"),
+                      runner=cfg.get("JOB_RUNNER"),
+                      poll_interval=cfg.get("POLL_INTERVAL", 2.0))
+    app.extensions["songfetch_jobs"] = jobs
+    if cfg.get("START_WORKER", True):
+        jobs.start()
     login_attempts = {}  # ip -> [timestamps]
 
     # -- helpers ---------------------------------------------------------
@@ -103,19 +117,7 @@ def create_app(overrides=None):
                 and hmac.compare_digest(header, expected))
 
     def queue_busy():
-        lock_path = os.path.join(cfg["DATA_DIR"], "run.lock")
-        if not os.path.exists(lock_path):
-            return False
-        try:
-            with open(lock_path, "r+") as handle:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    return True
-                fcntl.flock(handle, fcntl.LOCK_UN)
-                return False
-        except OSError:
-            return False
+        return jobs.queue_busy()
 
     @app.after_request
     def security_headers(response):
@@ -219,6 +221,60 @@ def create_app(overrides=None):
         response.headers["ETag"] = '"%s"' % etag
         response.headers["Cache-Control"] = "private, max-age=86400"
         return response
+
+
+    # -- Phase 2: preview + jobs --------------------------------------
+    def require_auth_csrf():
+        denied = require_auth()
+        if denied:
+            return denied
+        if not check_csrf():
+            return error("bad csrf token", 403)
+        return None
+
+    @app.post("/api/preview")
+    def preview():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            request_data = validate_album_input(request.get_json(silent=True))
+            return jsonify(jobs.preview(request_data))
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+        except Exception:
+            return error("album lookup failed, try again", 502)
+
+    @app.post("/api/jobs")
+    def create_job():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            request_data = validate_album_input(request.get_json(silent=True))
+            return jsonify(job=jobs.create_job(request_data)), 201
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+        except Exception:
+            return error("album lookup failed, try again", 502)
+
+    @app.get("/api/jobs")
+    def list_jobs():
+        denied = require_auth()
+        if denied:
+            return denied
+        return jsonify(jobs=jobs.list_jobs(),
+                       activeJobs=jobs.active_count())
+
+    @app.post("/api/jobs/<job_id>/retry")
+    def retry_job(job_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            return jsonify(job=jobs.retry(job_id))
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
 
     @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(_rest):
