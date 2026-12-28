@@ -96,3 +96,17 @@ export function TitleBlock({ title, sub }: { title: string; sub: string }) {
     </div>
   );
 }
+
+export function Badge({ children }: { children: ReactNode }) {
+  const good = ["Done", "Saved", "Connected", "Downloading"].includes(
+    String(children),
+  );
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-bold ${good ? "bg-lime/10 text-lime" : "bg-white/8 text-ink"}`}
+    >
+      <span className="size-1.5 rounded-full bg-current" />
+      {children}
+    </span>
+  );
+}

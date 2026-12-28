@@ -53,7 +53,7 @@ export function Player({ player }: { player: PlayerState }) {
     <>
       <audio ref={player.audioRef} preload="metadata" {...player.audioHandlers} />
       {queue && track && (
-        <footer className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[#181a17]">
+        <footer className="fixed inset-x-0 bottom-14 z-30 border-t border-line bg-[#181a17] md:bottom-0">
           <div className="mx-auto flex min-h-[66px] max-w-[1700px] items-center gap-2 px-3 md:grid md:min-h-[86px] md:grid-cols-[1fr_minmax(270px,1.35fr)_1fr] md:gap-4 md:px-6">
             <button
               aria-label="Expand player"

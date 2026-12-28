@@ -81,9 +81,111 @@ export const api = {
       body: JSON.stringify({}),
     }),
   library: () => request<LibraryResponse>("/api/library"),
+  preview: (data: AlbumRequest) =>
+    request<Preview>("/api/preview", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  jobs: () => request<JobsResponse>("/api/jobs"),
+  createJob: (data: AlbumRequest) =>
+    request<{ job: Job }>("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  retryJob: (id: string) =>
+    request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 };
 
 export const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 };
+
+export type PreviewTrack = {
+  title: string;
+  artist: string;
+  disc: number;
+  track: number;
+  duration: number;
+};
+
+export type Preview = {
+  found: boolean;
+  check: boolean;
+  artist: string;
+  album: string;
+  requestedArtist: string;
+  requestedAlbum: string;
+  year: string;
+  genre: string;
+  coverUrl: string | null;
+  tracks: PreviewTrack[];
+  trackCount: number;
+  droppedCount: number;
+  alreadyQueued: number;
+  alreadyOwned: number;
+  estimatedSizeMb: number;
+  warnings: string[];
+};
+
+export type AlbumRequest = {
+  artist: string;
+  album: string;
+  year: string;
+  genre: string;
+};
+
+export type JobState =
+  | "queued"
+  | "running"
+  | "busy"
+  | "paused"
+  | "failed"
+  | "done";
+
+export type JobTrack = {
+  id: string;
+  title: string;
+  artist: string;
+  disc: number;
+  track: number;
+  duration: number;
+  status: "waiting" | "downloaded" | "done" | "nomatch" | "error" | "review";
+};
+
+export type Job = {
+  id: string;
+  artist: string;
+  album: string;
+  year: string;
+  genre: string;
+  coverUrl: string | null;
+  matchedArtist: string | null;
+  matchedAlbum: string | null;
+  batches: string[];
+  state: JobState;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: string | null;
+  retryCount: number;
+  note: string | null;
+  progress: {
+    total: number;
+    ok: number;
+    nomatch: number;
+    error: number;
+    todo: number;
+    verifiedOk: number;
+    verifiedReview: number;
+    verifiedBad: number;
+    percent: number;
+    currentSong: string | null;
+    tracks: JobTrack[];
+  };
+};
+
+export type JobsResponse = { jobs: Job[]; activeJobs: number };

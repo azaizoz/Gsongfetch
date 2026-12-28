@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Album } from "./api";
+import { useJobs } from "./hooks/useJobs";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePlayer } from "./hooks/usePlayer";
+import { AddAlbum } from "./components/AddAlbum";
 import { AlbumPage } from "./components/AlbumPage";
+import { Downloads } from "./components/Downloads";
 import { Icon } from "./components/Icon";
 import { Library } from "./components/Library";
 import { Login } from "./components/Login";
 import { Player } from "./components/Player";
 import { Logo } from "./components/ui";
-import { iconButton } from "./styles";
+import { iconButton, solid } from "./styles";
 
-type View = "Library" | "Album";
+type View = "Library" | "Album" | "Downloads" | "Add album";
 
 export default function App() {
   const [auth, setAuth] = useState<"checking" | "in" | "out">("checking");
@@ -25,6 +28,7 @@ export default function App() {
   const notify = useCallback((message: string) => setToast(message), []);
   const player = usePlayer(notify);
   const library = useLibrary(auth === "in");
+  const jobs = useJobs(auth === "in");
 
   useEffect(() => {
     if (!toast) return;
@@ -107,17 +111,37 @@ export default function App() {
         </div>
         <div className="mb-2 mt-10 px-3 text-sm font-bold text-muted">Workspace</div>
         <nav aria-label="Main navigation" className="space-y-1">
-          <button
-            onClick={() => {
-              setSearch("");
-              setView("Library");
-            }}
-            aria-current={view === "Library" || view === "Album" ? "page" : undefined}
-            className="flex min-h-12 w-full items-center gap-3 rounded-xl bg-lime/10 px-3 text-left text-sm font-semibold text-lime"
-          >
-            <Icon name="library" size={20} />
-            <span className="flex-1">Library</span>
-          </button>
+          {(
+            [
+              { label: "Library", icon: "library" },
+              { label: "Downloads", icon: "download" },
+            ] as const
+          ).map((item) => {
+            const active =
+              view === item.label ||
+              (item.label === "Library" && view === "Album");
+            return (
+              <button
+                key={item.label}
+                onClick={() => {
+                  if (item.label === "Library") setSearch("");
+                  if (item.label === "Downloads") void jobs.reload();
+                  setView(item.label);
+                  window.scrollTo(0, 0);
+                }}
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold ${active ? "bg-lime/10 text-lime" : "text-muted hover:bg-white/5 hover:text-ink"}`}
+              >
+                <Icon name={item.icon} size={20} />
+                <span className="flex-1">{item.label}</span>
+                {item.label === "Downloads" && jobs.activeJobs > 0 && (
+                  <span className="rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
+                    {jobs.activeJobs}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
         <div className="mt-auto space-y-1">
           <div className="flex min-h-14 w-full items-center gap-2.5 rounded-xl border border-line bg-panel p-2.5">
@@ -146,15 +170,26 @@ export default function App() {
             <div className="min-w-0 md:hidden">
               <Logo />
             </div>
-            <button
-              aria-label="Sign out"
-              title="Sign out"
-              onClick={signOut}
-              className={`${iconButton} md:hidden`}
-            >
-              <Icon name="logout" size={18} />
-            </button>
-            <div className="order-3 flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-line bg-base px-3 text-muted focus-within:border-lime/60 md:order-none md:max-w-[360px]">
+            <div className="flex items-center gap-1.5 md:order-2">
+              <button
+                aria-label="Sign out"
+                title="Sign out"
+                onClick={signOut}
+                className={`${iconButton} md:hidden`}
+              >
+                <Icon name="logout" size={18} />
+              </button>
+              <button
+                onClick={() => {
+                  setView("Add album");
+                  window.scrollTo(0, 0);
+                }}
+                className={solid}
+              >
+                <Icon name="plus" size={18} /> Add album
+              </button>
+            </div>
+            <div className="order-3 flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-line bg-base px-3 text-muted focus-within:border-lime/60 md:order-1 md:max-w-[360px]">
               <Icon name="search" size={18} />
               <input
                 ref={searchRef}
@@ -185,10 +220,28 @@ export default function App() {
         </header>
         <main
           className={`mx-auto max-w-[1500px] px-4 pt-6 sm:px-7 lg:px-9 lg:pt-7 ${
-            player.queue ? "pb-28 md:pb-32" : "pb-10"
+            player.queue ? "pb-44 md:pb-32" : "pb-24 md:pb-10"
           }`}
         >
-          {view === "Album" && album ? (
+          {view === "Add album" ? (
+            <AddAlbum
+              notify={notify}
+              onQueued={() => {
+                void jobs.reload();
+                setView("Downloads");
+                window.scrollTo(0, 0);
+              }}
+            />
+          ) : view === "Downloads" ? (
+            <Downloads
+              jobs={jobs.jobs}
+              activeJobs={jobs.activeJobs}
+              loading={jobs.loading}
+              error={jobs.error}
+              reload={() => void jobs.reload()}
+              notify={notify}
+            />
+          ) : view === "Album" && album ? (
             <AlbumPage album={album} back={() => setView("Library")} player={player} />
           ) : (
             <Library
@@ -206,11 +259,47 @@ export default function App() {
         </main>
       </div>
       <Player player={player} />
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center border-t border-line bg-[#141614] px-1 md:hidden"
+      >
+        {(
+          [
+            { label: "Library", icon: "library" },
+            { label: "Downloads", icon: "download" },
+          ] as const
+        ).map((item) => {
+          const active =
+            view === item.label ||
+            (item.label === "Library" && view === "Album");
+          return (
+            <button
+              key={item.label}
+              onClick={() => {
+                if (item.label === "Library") setSearch("");
+                if (item.label === "Downloads") void jobs.reload();
+                setView(item.label);
+                window.scrollTo(0, 0);
+              }}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-sm font-semibold ${active ? "text-lime" : "text-muted"}`}
+            >
+              <Icon name={item.icon} size={20} />
+              <span>{item.label}</span>
+              {item.label === "Downloads" && jobs.activeJobs > 0 && (
+                <span className="absolute right-[calc(50%-26px)] top-1.5 rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
+                  {jobs.activeJobs}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
       <div
         role="status"
         className={
           toast
-            ? "fixed bottom-[86px] right-3 z-40 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-xl border border-line bg-[#242823] px-4 py-3 text-sm shadow-xl md:bottom-[98px] md:right-5"
+            ? "fixed bottom-[140px] right-3 z-40 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-xl border border-line bg-[#242823] px-4 py-3 text-sm shadow-xl md:bottom-[98px] md:right-5"
             : "sr-only"
         }
       >
