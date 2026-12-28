@@ -4,9 +4,15 @@ import { ApiError, api } from "../api";
 import { Art } from "./Art";
 import { Icon } from "./Icon";
 import { Logo } from "./ui";
-import { field, solid } from "../styles";
+import { field, outline, solid } from "../styles";
 
-export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
+export function Login({
+  onLoggedIn,
+  onOffline,
+}: {
+  onLoggedIn: () => void;
+  onOffline: () => void;
+}) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -75,6 +81,12 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
         <button className={`${solid} mt-4 w-full`} disabled={busy}>
           <Icon name="lock" size={16} /> {busy ? "Unlocking…" : "Unlock library"}
         </button>
+        <button type="button" className={`${outline} mt-2 w-full`} onClick={onOffline}>
+          <Icon name="device" size={16} /> Listen to saved music
+        </button>
+        <p className="mt-2 text-center text-sm text-muted">
+          Music saved on this device plays without signing in.
+        </p>
       </form>
     </main>
   );

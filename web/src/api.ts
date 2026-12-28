@@ -8,6 +8,8 @@ export type Track = {
   duration: number;
   streamUrl: string;
   coverUrl: string | null;
+  /** "stream" = from the home PC (default); "blob" = saved on this device. */
+  source?: "stream" | "blob";
 };
 
 export type Album = {

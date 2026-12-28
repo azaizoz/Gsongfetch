@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Album } from "./api";
 import { useJobs } from "./hooks/useJobs";
+import { useOffline } from "./hooks/useOffline";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePlayer } from "./hooks/usePlayer";
 import { useReview } from "./hooks/useReview";
@@ -11,24 +12,39 @@ import { Downloads } from "./components/Downloads";
 import { Icon } from "./components/Icon";
 import { Library } from "./components/Library";
 import { Login } from "./components/Login";
+import { Offline } from "./components/Offline";
 import { Player } from "./components/Player";
 import { Review } from "./components/Review";
-import { Logo } from "./components/ui";
-import { iconButton, solid } from "./styles";
+import { Empty, Logo } from "./components/ui";
+import { iconButton, outline, solid } from "./styles";
 
-type View = "Library" | "Album" | "Downloads" | "Review" | "Add album";
+type View = "Library" | "Album" | "Downloads" | "Review" | "Offline" | "Add album";
+
+const NAV = [
+  { label: "Library", icon: "library" },
+  { label: "Downloads", icon: "download" },
+  { label: "Review", icon: "review" },
+  { label: "Offline", icon: "device" },
+] as const;
 
 export default function App() {
-  const [auth, setAuth] = useState<"checking" | "in" | "out">("checking");
+  // "offline" = saved-music mode without a server session, either because
+  // the home PC is unreachable (reachable=false) or because the session
+  // expired / the user chose saved music from the login screen.
+  const [auth, setAuth] = useState<"checking" | "in" | "out" | "offline">("checking");
+  const [reachable, setReachable] = useState(true);
   const [queueBusy, setQueueBusy] = useState(false);
   const [view, setView] = useState<View>("Library");
   const [albumId, setAlbumId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const authRef = useRef(auth);
+  authRef.current = auth;
 
   const notify = useCallback((message: string) => setToast(message), []);
   const player = usePlayer(notify);
+  const offline = useOffline(notify);
   const library = useLibrary(auth === "in");
   const jobs = useJobs(auth === "in");
   const review = useReview(auth === "in");
@@ -39,22 +55,45 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const checkConnection = useCallback(async (): Promise<boolean> => {
+    try {
+      const status = await api.status();
+      setReachable(true);
+      setQueueBusy(status.queueBusy);
+      if (status.authenticated) {
+        if (authRef.current === "offline") {
+          notify("Back online — your home PC is reachable.");
+        }
+        setAuth("in");
+      } else if (authRef.current === "in" || authRef.current === "checking") {
+        setAuth("out");
+      }
+      return true;
+    } catch {
+      setReachable(false);
+      if (authRef.current === "checking") setView("Offline");
+      if (authRef.current !== "in") setAuth("offline");
+      return false;
+    }
+  }, [notify]);
+
   useEffect(() => {
-    let cancelled = false;
-    api
-      .status()
-      .then((status) => {
-        if (cancelled) return;
-        setQueueBusy(status.queueBusy);
-        setAuth(status.authenticated ? "in" : "out");
-      })
-      .catch(() => {
-        if (!cancelled) setAuth("out");
-      });
+    void checkConnection();
+  }, [checkConnection]);
+
+  // While unreachable, keep checking so the app comes back online by
+  // itself when the home PC returns. /api is never cached by the service
+  // worker, so this is an honest reachability check.
+  useEffect(() => {
+    if (auth !== "offline" || reachable) return;
+    const timer = window.setInterval(() => void checkConnection(), 8000);
+    const onOnline = () => void checkConnection();
+    window.addEventListener("online", onOnline);
     return () => {
-      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener("online", onOnline);
     };
-  }, []);
+  }, [auth, reachable, checkConnection]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -103,8 +142,37 @@ export default function App() {
     );
   }
   if (auth === "out") {
-    return <Login onLoggedIn={() => setAuth("in")} />;
+    return (
+      <Login
+        onLoggedIn={() => {
+          setReachable(true);
+          setAuth("in");
+        }}
+        onOffline={() => {
+          setView("Offline");
+          setAuth("offline");
+        }}
+      />
+    );
   }
+
+  const online = auth === "in";
+  const goOffline = () => {
+    setView("Offline");
+    window.scrollTo(0, 0);
+  };
+  const offlineEmpty = (title: string, detail: string) => (
+    <Empty
+      icon="device"
+      title={title}
+      detail={detail}
+      action={
+        <button className={outline} onClick={goOffline}>
+          Go to saved music
+        </button>
+      }
+    />
+  );
 
   return (
     <>
@@ -114,13 +182,7 @@ export default function App() {
         </div>
         <div className="mb-2 mt-10 px-3 text-sm font-bold text-muted">Workspace</div>
         <nav aria-label="Main navigation" className="space-y-1">
-          {(
-            [
-              { label: "Library", icon: "library" },
-              { label: "Downloads", icon: "download" },
-              { label: "Review", icon: "review" },
-            ] as const
-          ).map((item) => {
+          {NAV.map((item) => {
             const active =
               view === item.label ||
               (item.label === "Library" && view === "Album");
@@ -161,17 +223,41 @@ export default function App() {
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold">Home PC</span>
               <span className="block text-sm text-muted">
-                {queueBusy ? "Connected · download running" : "Connected"}
+                {online
+                  ? queueBusy
+                    ? "Connected · download running"
+                    : "Connected"
+                  : reachable
+                    ? "Signed out · saved music only"
+                    : "Unreachable · saved music only"}
               </span>
             </span>
-            <span className="size-2 shrink-0 rounded-full bg-lime" />
+            <span
+              className={`size-2 shrink-0 rounded-full ${online ? "bg-lime" : "bg-[#e08a7a]"}`}
+            />
           </div>
-          <button
-            className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted hover:bg-white/5 hover:text-ink"
-            onClick={signOut}
-          >
-            <Icon name="logout" size={18} /> Sign out
-          </button>
+          {online ? (
+            <button
+              className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted hover:bg-white/5 hover:text-ink"
+              onClick={signOut}
+            >
+              <Icon name="logout" size={18} /> Sign out
+            </button>
+          ) : reachable ? (
+            <button
+              className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted hover:bg-white/5 hover:text-ink"
+              onClick={() => setAuth("out")}
+            >
+              <Icon name="lock" size={18} /> Sign in
+            </button>
+          ) : (
+            <button
+              className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted hover:bg-white/5 hover:text-ink"
+              onClick={() => void checkConnection()}
+            >
+              <Icon name="server" size={18} /> Retry connection
+            </button>
+          )}
         </div>
       </aside>
       <div className="md:ml-[220px] xl:ml-[232px]">
@@ -181,23 +267,35 @@ export default function App() {
               <Logo />
             </div>
             <div className="flex items-center gap-1.5 md:order-2">
-              <button
-                aria-label="Sign out"
-                title="Sign out"
-                onClick={signOut}
-                className={`${iconButton} md:hidden`}
-              >
-                <Icon name="logout" size={18} />
-              </button>
-              <button
-                onClick={() => {
-                  setView("Add album");
-                  window.scrollTo(0, 0);
-                }}
-                className={solid}
-              >
-                <Icon name="plus" size={18} /> Add album
-              </button>
+              {online ? (
+                <>
+                  <button
+                    aria-label="Sign out"
+                    title="Sign out"
+                    onClick={signOut}
+                    className={`${iconButton} md:hidden`}
+                  >
+                    <Icon name="logout" size={18} />
+                  </button>
+                  <button
+                    onClick={() => {
+                      setView("Add album");
+                      window.scrollTo(0, 0);
+                    }}
+                    className={solid}
+                  >
+                    <Icon name="plus" size={18} /> Add album
+                  </button>
+                </>
+              ) : reachable ? (
+                <button onClick={() => setAuth("out")} className={solid}>
+                  <Icon name="lock" size={18} /> Sign in
+                </button>
+              ) : (
+                <button onClick={() => void checkConnection()} className={solid}>
+                  <Icon name="server" size={18} /> Retry
+                </button>
+              )}
             </div>
             <div className="order-3 flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-line bg-base px-3 text-muted focus-within:border-lime/60 md:order-1 md:max-w-[360px]">
               <Icon name="search" size={18} />
@@ -209,7 +307,8 @@ export default function App() {
                   if (view !== "Library") setView("Library");
                 }}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search albums, artists, tracks..."
+                disabled={!online}
+                placeholder={online ? "Search albums, artists, tracks..." : "Search needs your home PC"}
                 className="min-w-0 flex-1 self-stretch text-sm text-ink outline-none! placeholder:text-muted"
               />
               {search ? (
@@ -233,7 +332,46 @@ export default function App() {
             player.queue ? "pb-44 md:pb-32" : "pb-24 md:pb-10"
           }`}
         >
-          {view === "Add album" ? (
+          {!online && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel px-3 py-1.5 text-sm">
+              <span className="flex items-center gap-2">
+                <Icon name="alert" size={17} />
+                {reachable
+                  ? "You're signed out. Saved music still plays; sign in for your library."
+                  : "Home PC is unreachable. Saved tracks are still available."}
+              </span>
+              {reachable ? (
+                <button className={outline} onClick={() => setAuth("out")}>
+                  Sign in
+                </button>
+              ) : (
+                <button className={outline} onClick={() => void checkConnection()}>
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {view === "Offline" ? (
+            <Offline
+              offline={offline}
+              player={player}
+              online={online}
+              browseLibrary={() => setView("Library")}
+            />
+          ) : !online ? (
+            offlineEmpty(
+              view === "Downloads"
+                ? "Downloads need your home PC"
+                : view === "Review"
+                  ? "Review needs your home PC"
+                  : view === "Add album"
+                    ? "Adding albums needs your home PC"
+                    : "Library needs your home PC",
+              reachable
+                ? "Sign in to reach your home PC, or listen to music saved on this device."
+                : "Your home PC is unreachable right now. Music saved on this device still plays.",
+            )
+          ) : view === "Add album" ? (
             <AddAlbum
               notify={notify}
               onQueued={() => {
@@ -265,7 +403,7 @@ export default function App() {
               }}
             />
           ) : view === "Album" && album ? (
-            <AlbumPage album={album} back={() => setView("Library")} player={player} />
+            <AlbumPage album={album} back={() => setView("Library")} player={player} offline={offline} />
           ) : (
             <Library
               albums={library.albums}
@@ -277,6 +415,7 @@ export default function App() {
               reload={() => void library.reload().catch(() => undefined)}
               open={open}
               player={player}
+              offline={offline}
             />
           )}
         </main>
@@ -286,13 +425,7 @@ export default function App() {
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center border-t border-line bg-[#141614] px-1 md:hidden"
       >
-        {(
-          [
-            { label: "Library", icon: "library" },
-            { label: "Downloads", icon: "download" },
-            { label: "Review", icon: "review" },
-          ] as const
-        ).map((item) => {
+        {NAV.map((item) => {
           const active =
             view === item.label ||
             (item.label === "Library" && view === "Album");

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Album } from "../api";
+import type { Offline } from "../hooks/useOffline";
 import type { Player } from "../hooks/usePlayer";
 import { AlbumArt } from "./Art";
 import { AlbumCard } from "./AlbumCard";
@@ -17,6 +18,7 @@ export function Library({
   reload,
   open,
   player,
+  offline,
 }: {
   albums: Album[];
   featured: Album | null;
@@ -27,6 +29,7 @@ export function Library({
   reload: () => void;
   open: (album: Album) => void;
   player: Player;
+  offline: Offline;
 }) {
   const [list, setList] = useState(false);
   const [sort, setSort] = useState("Recently added");
@@ -190,6 +193,10 @@ export function Library({
                     list={list}
                     open={() => open(album)}
                     play={() => player.playAlbum(album)}
+                    savedState={offline.stateFor(album)}
+                    savedCount={offline.savedCountByAlbum.get(album.id) ?? 0}
+                    saving={offline.progress[album.id] ?? null}
+                    save={() => void offline.saveAlbum(album)}
                   />
                 ))}
               </div>

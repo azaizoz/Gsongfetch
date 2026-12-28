@@ -40,7 +40,15 @@ export function usePlayer(onError: (message: string) => void) {
 
   const playAlbum = useCallback(
     (album: Album, index = 0) => {
-      if (queue?.album.id === album.id && queue.index === index) {
+      const current = queue?.album.tracks[queue.index];
+      const next = album.tracks[index];
+      // Same track from the same source toggles; switching stream <-> saved
+      // blob (or a fresh blob URL) starts playback from the new source.
+      if (
+        queue?.album.id === album.id &&
+        queue.index === index &&
+        current?.streamUrl === next?.streamUrl
+      ) {
         toggle();
         return;
       }
@@ -87,8 +95,9 @@ export function usePlayer(onError: (message: string) => void) {
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !track) return;
-    if (audio.dataset.trackId !== track.id) {
-      audio.dataset.trackId = track.id;
+    const sourceKey = `${track.id}|${track.streamUrl}`;
+    if (audio.dataset.sourceKey !== sourceKey) {
+      audio.dataset.sourceKey = sourceKey;
       audio.src = track.streamUrl;
       audio.load();
     }
@@ -172,7 +181,12 @@ export function usePlayer(onError: (message: string) => void) {
       }
     },
     onError: () => {
-      if (track) onError("This track could not be loaded from your home PC.");
+      if (!track) return;
+      onError(
+        track.source === "blob"
+          ? "This saved track could not be played from this device."
+          : "This track could not be loaded from your home PC.",
+      );
     },
   };
 

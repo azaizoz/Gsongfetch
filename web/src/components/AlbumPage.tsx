@@ -1,18 +1,22 @@
 import type { Album } from "../api";
+import type { Offline } from "../hooks/useOffline";
 import type { Player } from "../hooks/usePlayer";
+import { formatBytes, progressPercent } from "../offlineLogic";
 import { AlbumArt } from "./Art";
 import { TrackRow } from "./AlbumCard";
 import { Icon } from "./Icon";
-import { solid } from "../styles";
+import { outline, solid, iconButton } from "../styles";
 
 export function AlbumPage({
   album,
   back,
   player,
+  offline,
 }: {
   album: Album;
   back: () => void;
   player: Player;
+  offline: Offline;
 }) {
   const discs = [...new Set(album.tracks.map((t) => t.disc))];
   const meta = [
@@ -23,6 +27,18 @@ export function AlbumPage({
   ]
     .filter(Boolean)
     .join(" · ");
+  const saved = offline.stateFor(album);
+  const savedCount = offline.savedCountByAlbum.get(album.id) ?? 0;
+  const saving = offline.progress[album.id] ?? null;
+  const percent = saving ? progressPercent(saving.done, saving.total) : null;
+
+  async function removeSaved() {
+    if (player.queue?.album.id === album.id && player.track?.source === "blob") {
+      player.stop();
+    }
+    await offline.removeAlbum(album.id, album.title);
+  }
+
   return (
     <>
       <button
@@ -53,7 +69,44 @@ export function AlbumPage({
               />{" "}
               Play album
             </button>
+            <button
+              className={outline}
+              disabled={Boolean(saving) || saved === "all"}
+              onClick={() => void offline.saveAlbum(album)}
+            >
+              <Icon name={saved === "all" ? "check" : "download"} size={17} />
+              {saving
+                ? `Saving ${saving.done}/${saving.total}… ${percent}%`
+                : saved === "all"
+                  ? "Saved offline"
+                  : saved === "partial"
+                    ? `Download to device (${savedCount}/${album.tracks.length} saved)`
+                    : "Download to device"}
+            </button>
+            {saved !== "none" && !saving && (
+              <button className={outline} onClick={() => void removeSaved()}>
+                <Icon name="trash" size={17} /> Remove from device
+              </button>
+            )}
           </div>
+          {saving && (
+            <div className="mt-3 max-w-md">
+              <div
+                className="h-1.5 overflow-hidden rounded-full bg-white/10"
+                role="progressbar"
+                aria-valuenow={percent ?? 0}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={`Saving ${album.title} to device`}
+              >
+                <div className="h-full bg-lime transition-all" style={{ width: `${percent}%` }} />
+              </div>
+              <p className="mt-1.5 text-sm text-muted">
+                {saving.currentTitle ? `${saving.currentTitle} · ` : ""}
+                {formatBytes(saving.bytes)} so far
+              </p>
+            </div>
+          )}
         </div>
       </div>
       <h2 className="mb-3 font-display text-xl font-extrabold">Track list</h2>
@@ -72,6 +125,29 @@ export function AlbumPage({
                   play={() => player.playAlbum(album, index)}
                   active={player.queue?.album.id === album.id && player.queue.index === index}
                   playing={player.playing}
+                  saved={offline.savedTrackIds.has(track.id)}
+                  action={
+                    <button
+                      className={`${iconButton} ${offline.savedTrackIds.has(track.id) ? "!text-lime" : ""}`}
+                      disabled={Boolean(saving)}
+                      title={
+                        offline.savedTrackIds.has(track.id)
+                          ? "Saved offline"
+                          : "Download to device"
+                      }
+                      aria-label={
+                        offline.savedTrackIds.has(track.id)
+                          ? `${track.title} saved offline`
+                          : `Download ${track.title} to device`
+                      }
+                      onClick={() => void offline.saveTrack(album, track)}
+                    >
+                      <Icon
+                        name={offline.savedTrackIds.has(track.id) ? "check" : "download"}
+                        size={18}
+                      />
+                    </button>
+                  }
                 />
               ) : null,
             )}
