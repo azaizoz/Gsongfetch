@@ -1,7 +1,8 @@
 # songfetch web app
 
 Personal web front end for songfetch: login, library, album page and player
-(Phase 1), plus add album, preview, job queue and Downloads (Phase 2). Flask serves the API and the built React frontend from one port,
+(Phase 1), add album, preview, job queue and Downloads (Phase 2), and
+review of doubtful downloads with keep/delete (Phase 3). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
 Never expose it to the public internet, and never use Tailscale Funnel.
 
@@ -126,3 +127,35 @@ To test Phase 2: open the site, **Add album**, enter an artist and album,
 **Find album**, check the preview and warnings, **Confirm request**, then
 watch **Downloads** (it polls while a job is active). When it finishes, the
 album appears in the Library.
+
+## Phase 3: review doubtful downloads
+
+Downloads the sound check could not confirm land in `data/review/NN/`
+instead of the music folder. The **Review** screen (nav badge shows
+how many are waiting) lists each one with its real cover and the
+honest reason it needs a listen: the sound difference from the album
+preview, the video title and channel it came from, and how its length
+differs from the album version. Play it in the normal player, then
+**Keep** or **Delete** (Delete asks first).
+
+Endpoints (all need login; the POST also needs the CSRF token):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/review` | Undecided review items joined from `data/added.jsonl`, the batch file, `data/get_log.jsonl`, `data/verify.jsonl` and the file tags, with `reasons` (soundErr, verifyState, videoTitle, channel, lengthDiffSec, expectedDuration, summary). |
+| `GET /api/review/<id>/stream` | Stream that review file (Range supported). ID lookup only; unknown or decided IDs are `404`. |
+| `POST /api/review/<id>` | `{action: "keep"}` moves it into the music folder (`safe(albumArtist)/safe(album)/`, same naming as `get.py add`, collision suffix if needed); `{action: "delete"}` removes the file from the review folder. Bad action `400`, unknown `404`, already decided `409`. |
+
+`tools/get.py add` now records the final path of every file it moves
+as an append-only row in `data/added.jsonl`
+(`{id, batch, st: music|review, path, when}`); its CLI output is
+unchanged. Keep appends a `st: "music"` row with the final path.
+Decisions are recorded atomically in `data/web/review.json`, and
+decided items never list again. Files that were already in
+`data/review/` before `added.jsonl` existed still list: they are
+matched to a batch row by batch folder and tags/filename when
+possible, and shown with whatever is known otherwise. No path is
+ever taken from user input — the client sends only the review ID
+(`r_<batch>_<song id>`, or a hash of the relative path when unmatched)
+and the action, and resolved paths are checked inside the review and
+music folders before anything is moved or deleted.
