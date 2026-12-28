@@ -229,6 +229,11 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
         self.assertIn("default-src 'self'",
                       response.headers["Content-Security-Policy"])
+        # Deezer cover_url host (Downloads + Add album preview) must be allowed
+        self.assertIn("img-src 'self' data: blob: "
+                      "https://cdn-images.dzcdn.net "
+                      "https://e-cdns-images.dzcdn.net",
+                      response.headers["Content-Security-Policy"])
 
 
 if __name__ == "__main__":

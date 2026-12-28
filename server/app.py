@@ -30,7 +30,7 @@ VERSION = "0.1.0"
 LOGIN_LIMIT = 5          # attempts per minute per IP
 LOGIN_WINDOW = 60.0
 
-CSP = ("default-src 'self'; img-src 'self' data: blob: https://e-cdns-images.dzcdn.net; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn-images.dzcdn.net https://e-cdns-images.dzcdn.net; "
        "media-src 'self' blob:; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; script-src 'self'; "
