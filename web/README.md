@@ -2,7 +2,8 @@
 
 Personal web front end for songfetch: login, library, album page and player
 (Phase 1), add album, preview, job queue and Downloads (Phase 2), and
-review of doubtful downloads with keep/delete (Phase 3). Flask serves the API and the built React frontend from one port,
+review of doubtful downloads with keep/delete (Phase 3), and an
+installable PWA with offline saved music (Phase 4). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
 Never expose it to the public internet, and never use Tailscale Funnel.
 
@@ -66,7 +67,7 @@ Rebuild after frontend changes: `cd web && npm run build`.
 ```bash
 cd ~/songfetch
 venv/bin/python -m unittest discover -s server/tests -v
-cd web && npm run typecheck && npm run build
+cd web && npm run typecheck && npm run build && npm test
 ```
 
 Tests use temp folders and tagged files made with mutagen; the Deezer
@@ -159,3 +160,54 @@ ever taken from user input — the client sends only the review ID
 (`r_<batch>_<song id>`, or a hash of the relative path when unmatched)
 and the action, and resolved paths are checked inside the review and
 music folders before anything is moved or deleted.
+
+## Phase 4: PWA + offline saved music
+
+The app is an installable PWA: `web/public/manifest.webmanifest`
+(standalone, `#101110` theme), 192/512 + maskable icons matching the lime
+wave logo, and a hand-written service worker (`web/public/sw.js`, no new
+dependency). Open the site over Tailscale HTTPS on your phone and use
+"Add to Home Screen" / "Install app" in the browser menu.
+
+How offline works:
+
+- **App shell:** the service worker precaches `index.html`, the hashed
+  JS/CSS bundle, manifest, icons and the self-hosted fonts in a versioned
+  cache. Navigations are network-first with the cached shell as fallback;
+  hashed assets are cache-first. A new worker skips waiting and claims
+  clients, and the page reloads once, so updates never strand you on an
+  old shell. The server sends `no-cache` for `/`, `/sw.js` and the
+  manifest, immutable caching for hashed `/assets/*`.
+- **`/api/*` is never cached**, so the app can honestly tell "home PC
+  unreachable" apart from "signed out".
+- **Saved music:** "Download to device" (album page, album cards, single
+  tracks) copies the audio + cover into IndexedDB on that device, with
+  per-album progress. Saving is atomic — every missing track is fetched
+  first, then written in one transaction, so a failure (including running
+  out of device storage, which gets a friendly message) never leaves a
+  partial album. Already-saved tracks are skipped; saved badges show on
+  albums and tracks; removing saved music never touches the library.
+- **Offline screen:** saved albums/tracks with real storage numbers
+  (saved-music bytes, browser usage/quota from `storage.estimate()`,
+  persistent-storage state). Playback uses Blob URLs in the same player —
+  seek, next/previous, shuffle, repeat and Media Session artwork all work
+  offline. Object URLs are revoked when saved items are removed.
+- **Server unreachable:** the app opens from the service-worker cache with
+  no login, lands on Offline, shows "Home PC is unreachable", and Library /
+  Downloads / Review / Add album show honest offline states. It rechecks
+  every few seconds and comes back online by itself.
+- **Session expired but server reachable:** you get the login screen for
+  server data, and "Listen to saved music" opens the saved library without
+  signing in. The same applies after signing out.
+- **Fonts:** DM Sans + Manrope are self-hosted variable woff2 files in
+  `web/public/fonts/` (SIL OFL 1.1; licence texts beside them). No Google
+  Fonts requests remain, and the CSP is tightened to `font-src 'self'`,
+  `style-src 'self' 'unsafe-inline'`, `worker-src 'self'`,
+  `manifest-src 'self'` (Deezer cover hosts stay allowed for previews).
+
+Limits: saved music lives in the browser's storage for this origin, so it
+is per device/browser and can be evicted under storage pressure if the
+browser refuses persistent storage (the Offline screen says which). Very
+large albums are fetched fully before the atomic write, so saving needs
+roughly the album's size in free memory/storage headroom. Offline playback
+covers saved tracks only — the rest of the library still needs the home PC.
