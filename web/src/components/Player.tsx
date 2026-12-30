@@ -49,6 +49,41 @@ export function Player({ player }: { player: PlayerState }) {
     />
   );
 
+  const repeatLabel =
+    player.repeat === "one"
+      ? "Repeat one song (press for repeat off)"
+      : player.repeat === "playlist"
+        ? "Repeat playlist (press for repeat one)"
+        : "Repeat off (press for repeat playlist)";
+  const repeatControl = control(
+    player.repeat === "one" ? "repeatOne" : "repeat",
+    repeatLabel,
+    player.cycleRepeat,
+    player.repeat !== "off",
+  );
+  const toggleRow = (
+    label: string,
+    detail: string,
+    value: boolean,
+    change: (next: boolean) => void,
+  ) => (
+    <button
+      aria-pressed={value}
+      onClick={() => change(!value)}
+      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 text-left"
+    >
+      <span className="min-w-0">
+        <span className="block text-sm font-bold">{label}</span>
+        <span className="block text-sm text-muted">{detail}</span>
+      </span>
+      <span
+        className={`shrink-0 rounded-md px-2 py-1 text-xs font-bold ${value ? "bg-lime/10 text-lime" : "bg-white/8 text-muted"}`}
+      >
+        {value ? "On" : "Off"}
+      </span>
+    </button>
+  );
+
   return (
     <>
       <audio ref={player.audioRef} preload="metadata" {...player.audioHandlers} />
@@ -65,7 +100,10 @@ export function Player({ player }: { player: PlayerState }) {
               </span>
               <span className="min-w-0">
                 <span className="block truncate text-sm font-bold">{track.title}</span>
-                <span className="block truncate text-sm text-muted">{track.artist}</span>
+                <span className="block truncate text-sm text-muted">
+                  {track.artist}
+                  {queue.playlistName && ` · ${queue.playlistName}`}
+                </span>
               </span>
             </button>
             <div className="flex items-center gap-1 md:flex-col md:gap-0">
@@ -79,7 +117,7 @@ export function Player({ player }: { player: PlayerState }) {
                 {playButton}
                 {control("next", "Next track", () => player.step(1))}
                 <span className="hidden md:block">
-                  {control("repeat", "Repeat", () => player.setRepeat(!player.repeat), player.repeat)}
+                  {repeatControl}
                 </span>
               </div>
               <div className="hidden w-full max-w-[450px] items-center gap-2 pb-1.5 text-xs tabular-nums text-muted md:flex">
@@ -115,7 +153,7 @@ export function Player({ player }: { player: PlayerState }) {
           </div>
           <h3 className="mt-4 font-display text-2xl font-extrabold">{track.title}</h3>
           <p className="text-sm text-muted">
-            {track.artist} · {queue.album.title}
+            {track.artist} · {queue.playlistName ?? queue.album.title}
           </p>
           <div className="mt-3 flex items-center gap-2 text-sm tabular-nums text-muted">
             <span>{formatTime(position)}</span>
@@ -127,7 +165,31 @@ export function Player({ player }: { player: PlayerState }) {
             {control("prev", "Previous track", () => player.step(-1))}
             {playButton}
             {control("next", "Next track", () => player.step(1))}
-            {control("repeat", "Repeat", () => player.setRepeat(!player.repeat), player.repeat)}
+            {repeatControl}
+          </div>
+          <div className="mt-4 space-y-2">
+            {toggleRow(
+              "Shuffle",
+              "Songs play in random order, without repeating until all have played.",
+              player.shuffle,
+              player.setShuffle,
+            )}
+            {toggleRow(
+              "Auto-continue playlists",
+              "When a playlist ends, continue with the next one in your list.",
+              player.autoContinue,
+              player.setAutoContinue,
+            )}
+            <p className="px-1 text-sm text-muted">
+              Repeat:{" "}
+              {player.repeat === "one"
+                ? "one song"
+                : player.repeat === "playlist"
+                  ? "whole playlist / queue"
+                  : "off"}{" "}
+              — press the repeat button to change. Settings are saved on
+              your home PC and shared with your other devices.
+            </p>
           </div>
         </Modal>
       )}

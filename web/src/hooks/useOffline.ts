@@ -1,26 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Album, Song, Track } from "../api";
+import type { Album, Playlist, Song, Track } from "../api";
 import {
-  deleteSavedAlbum,
-  deleteSavedTrack,
+  deleteSavedCollection,
   getAlbumCover,
   getTrackAudio,
   listSaved,
+  removeTrackFromCollection,
   requestPersistentStorage,
   saveAlbumToDevice,
+  savePlaylistToDevice,
   saveSongsToDevice,
   saveTrackToDevice,
   storageEstimate,
 } from "../offline";
 import type { SaveProgress, SavedAlbumMeta, SavedTrackMeta } from "../offline";
-import { friendlySaveError, savedState, sortSavedTracks } from "../offlineLogic";
+import {
+  albumCollectionId,
+  friendlySaveError,
+  playlistCollectionId,
+  savedIdentityKeys,
+  savedState,
+  sortSavedTracks,
+} from "../offlineLogic";
+import type { SavedCollection, SavedCollectionEntry } from "../offlineLogic";
 
-/** Saved-on-this-device state: IndexedDB contents, save progress, storage
- * numbers, and Blob-URL construction for offline playback. Object URLs are
- * cached per track/album and revoked when the saved item is removed. */
+/** Saved-on-this-device state: IndexedDB contents (albums, tracks and
+ * saved collections), save progress, storage numbers, and Blob-URL
+ * construction for offline playback. Object URLs are cached per track
+ * and revoked when the audio is pruned. */
 export function useOffline(notify: (message: string) => void) {
   const [albums, setAlbums] = useState<SavedAlbumMeta[]>([]);
   const [tracks, setTracks] = useState<SavedTrackMeta[]>([]);
+  const [collections, setCollections] = useState<SavedCollection[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [progress, setProgress] = useState<Record<string, SaveProgress>>({});
   const [storage, setStorage] = useState<{
@@ -35,9 +46,19 @@ export function useOffline(notify: (message: string) => void) {
       const saved = await listSaved();
       setAlbums(saved.albums);
       setTracks(saved.tracks);
+      setCollections(saved.collections);
+      // Revoke blob URLs for audio that was pruned.
+      const alive = new Set(saved.tracks.map((t) => `track:${t.id}`));
+      for (const [key, url] of objectUrls.current) {
+        if (key.startsWith("track:") && !alive.has(key)) {
+          URL.revokeObjectURL(url);
+          objectUrls.current.delete(key);
+        }
+      }
     } catch {
       setAlbums([]);
       setTracks([]);
+      setCollections([]);
     } finally {
       setLoaded(true);
     }
@@ -64,8 +85,13 @@ export function useOffline(notify: (message: string) => void) {
       ),
     [tracks],
   );
+  const identityKeys = useMemo(() => savedIdentityKeys(tracks), [tracks]);
+  const collectionById = useMemo(
+    () => new Map(collections.map((c) => [c.id, c])),
+    [collections],
+  );
   /** Tracks of an album already on this device, by track id or by song
-   * key (saved via another album copy or All music). */
+   * key (saved via another album copy, a playlist or All music). */
   const savedCountFor = useCallback(
     (album: Album) =>
       album.tracks.filter(
@@ -75,13 +101,6 @@ export function useOffline(notify: (message: string) => void) {
       ).length,
     [savedSongKeys, savedTrackIds],
   );
-  const savedCountByAlbum = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const track of tracks) {
-      counts.set(track.albumId, (counts.get(track.albumId) ?? 0) + 1);
-    }
-    return counts;
-  }, [tracks]);
   const blobBytes = useMemo(
     () =>
       tracks.reduce((sum, t) => sum + t.size, 0) +
@@ -106,7 +125,13 @@ export function useOffline(notify: (message: string) => void) {
   const saveAlbum = useCallback(
     async (album: Album) => {
       if (progress[album.id]) return;
-      if (stateFor(album) === "all") {
+      const collection = collectionById.get(albumCollectionId(album.id));
+      const claimed =
+        collection !== undefined &&
+        album.tracks.every((track) =>
+          collection.songKeys.includes(track.songKey ?? `track:${track.id}`),
+        );
+      if (stateFor(album) === "all" && claimed) {
         notify("Already saved on this device.");
         return;
       }
@@ -127,7 +152,7 @@ export function useOffline(notify: (message: string) => void) {
         notify(
           result.saved > 0
             ? `${album.title} saved to this device.`
-            : "Already saved on this device.",
+            : `${album.title} kept on this device for this album.`,
         );
       } catch (err) {
         notify(friendlySaveError(err));
@@ -136,25 +161,36 @@ export function useOffline(notify: (message: string) => void) {
         await reload();
       }
     },
-    [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress, stateFor],
+    [collectionById, notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress, stateFor],
   );
 
   const saveTrack = useCallback(
     async (album: Album, track: Track) => {
       if (progress[album.id]) return;
-      if (
+      const key = track.songKey ?? `track:${track.id}`;
+      const alreadySaved =
         savedTrackIds.has(track.id) ||
-        (track.songKey !== undefined && savedSongKeys.has(track.songKey))
-      ) {
+        (track.songKey !== undefined && savedSongKeys.has(track.songKey));
+      const claimed = collectionById
+        .get(albumCollectionId(album.id))
+        ?.songKeys.includes(key);
+      if (alreadySaved && claimed) {
         notify("Already saved on this device.");
         return;
       }
       void requestPersistentStorage();
       try {
-        await saveTrackToDevice(album, track, (value) =>
-          setAlbumProgress(album.id, value),
+        await saveTrackToDevice(
+          album,
+          track,
+          (value) => setAlbumProgress(album.id, value),
+          alreadySaved,
         );
-        notify(`${track.title} saved to this device.`);
+        notify(
+          alreadySaved
+            ? `${track.title} kept on this device for this album.`
+            : `${track.title} saved to this device.`,
+        );
       } catch (err) {
         notify(friendlySaveError(err));
       } finally {
@@ -162,10 +198,12 @@ export function useOffline(notify: (message: string) => void) {
         await reload();
       }
     },
-    [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress],
+    [collectionById, notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress],
   );
 
-  /** Save deduped songs from All music (one copy per song). */
+  /** Save deduped songs from All music (one copy per song), claiming
+   * them for the All-music collection even if the audio is already
+   * here via an album or playlist. */
   const saveSongs = useCallback(
     async (songs: Song[], albums: Album[]) => {
       if (progress["all-music"]) return;
@@ -187,7 +225,7 @@ export function useOffline(notify: (message: string) => void) {
         notify(
           result.saved > 0
             ? `${result.saved} ${result.saved === 1 ? "song" : "songs"} saved to this device.`
-            : "Already saved on this device.",
+            : "Kept on this device for All music.",
         );
       } catch (err) {
         notify(friendlySaveError(err));
@@ -199,35 +237,72 @@ export function useOffline(notify: (message: string) => void) {
     [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress],
   );
 
-  const revoke = useCallback((key: string) => {
-    const url = objectUrls.current.get(key);
-    if (url) {
-      URL.revokeObjectURL(url);
-      objectUrls.current.delete(key);
-    }
-  }, []);
+  /** Download a playlist to this device (each song once). */
+  const savePlaylist = useCallback(
+    async (playlist: Playlist, order: number) => {
+      const progressKey = playlistCollectionId(playlist.id);
+      if (progress[progressKey]) return;
+      void requestPersistentStorage();
+      setAlbumProgress(progressKey, {
+        done: 0,
+        total: playlist.entries.length,
+        bytes: 0,
+        currentTitle: "",
+      });
+      try {
+        const result = await savePlaylistToDevice(
+          playlist,
+          order,
+          savedTrackIds,
+          savedSongKeys,
+          (value) => setAlbumProgress(progressKey, value),
+        );
+        notify(
+          result.saved > 0
+            ? `“${playlist.name}” downloaded to this device.`
+            : `“${playlist.name}” kept on this device.`,
+        );
+      } catch (err) {
+        notify(friendlySaveError(err));
+      } finally {
+        setAlbumProgress(progressKey, null);
+        await reload();
+      }
+    },
+    [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress],
+  );
+
+  /** Remove a saved collection; audio another collection needs stays. */
+  const removeCollection = useCallback(
+    async (collection: SavedCollection) => {
+      await deleteSavedCollection(collection.id);
+      await reload();
+      notify(
+        collection.kind === "playlist"
+          ? `“${collection.title}” download removed from this device. The playlist itself stays.`
+          : `${collection.title} removed from this device. It stays in your library.`,
+      );
+    },
+    [notify, reload],
+  );
 
   const removeAlbum = useCallback(
     async (albumId: string, title: string) => {
-      for (const track of tracks.filter((t) => t.albumId === albumId)) {
-        revoke(`track:${track.id}`);
-      }
-      revoke(`cover:${albumId}`);
-      await deleteSavedAlbum(albumId);
+      await deleteSavedCollection(albumCollectionId(albumId));
       await reload();
       notify(`${title} removed from this device. It stays in your library.`);
     },
-    [notify, reload, revoke, tracks],
+    [notify, reload],
   );
 
-  const removeTrack = useCallback(
-    async (track: SavedTrackMeta) => {
-      revoke(`track:${track.id}`);
-      await deleteSavedTrack(track.id);
+  /** Remove one song from one saved collection. */
+  const removeFromCollection = useCallback(
+    async (collection: SavedCollection, entry: SavedCollectionEntry) => {
+      await removeTrackFromCollection(collection.id, entry.key);
       await reload();
-      notify(`${track.title} removed from this device.`);
+      notify(`“${entry.title}” removed from saved “${collection.title}”.`);
     },
-    [notify, reload, revoke],
+    [notify, reload],
   );
 
   const coverUrl = useCallback(
@@ -244,70 +319,143 @@ export function useOffline(notify: (message: string) => void) {
     [],
   );
 
-  /** Build a playable Album whose tracks stream from IndexedDB blobs. */
-  const playableAlbum = useCallback(
-    async (meta: SavedAlbumMeta): Promise<Album> => {
-      const saved = sortSavedTracks(tracks.filter((t) => t.albumId === meta.id));
-      const cover = await coverUrl(meta.id);
+  const trackByIdentity = useMemo(() => {
+    const map = new Map<string, SavedTrackMeta>();
+    for (const track of tracks) {
+      map.set(`track:${track.id}`, track);
+      if (track.songKey && !map.has(track.songKey)) {
+        map.set(track.songKey, track);
+      }
+    }
+    return map;
+  }, [tracks]);
+
+  /** Build a playable queue from collection entries, skipping entries
+   * whose audio is not on this device. Returns the queue plus how
+   * many entries were skipped and each entry's queue position. */
+  const playableEntries = useCallback(
+    async (
+      entries: SavedCollectionEntry[],
+      shell: { id: string; title: string },
+    ): Promise<{
+      album: Album;
+      skipped: number;
+      queueIndexByEntry: Map<number, number>;
+    }> => {
       const playable: Track[] = [];
-      for (const track of saved) {
-        const key = `track:${track.id}`;
-        let url = objectUrls.current.get(key);
+      const queueIndexByEntry = new Map<number, number>();
+      for (const [entryIndex, entry] of entries.entries()) {
+        const saved = trackByIdentity.get(entry.key);
+        if (!saved) continue;
+        const urlKey = `track:${saved.id}`;
+        let url = objectUrls.current.get(urlKey);
         if (!url) {
-          const blob = await getTrackAudio(track.id);
+          const blob = await getTrackAudio(saved.id);
           if (!blob) continue;
           url = URL.createObjectURL(blob);
-          objectUrls.current.set(key, url);
+          objectUrls.current.set(urlKey, url);
         }
+        queueIndexByEntry.set(entryIndex, playable.length);
         playable.push({
-          id: track.id,
-          title: track.title,
-          artist: track.artist,
-          albumId: meta.id,
-          disc: track.disc,
-          track: track.track,
-          duration: track.duration,
+          id: saved.id,
+          title: saved.title,
+          artist: saved.artist,
+          albumId: saved.albumId,
+          disc: saved.disc,
+          track: playable.length + 1,
+          duration: saved.duration,
           streamUrl: url,
-          coverUrl: cover,
-          songKey: track.songKey,
+          coverUrl: await coverUrl(saved.albumId),
+          songKey: saved.songKey,
           source: "blob",
         });
       }
       return {
+        album: {
+          id: shell.id,
+          title: shell.title,
+          artist: "",
+          albumArtist: "",
+          year: "",
+          genre: "",
+          trackCount: playable.length,
+          addedAt: "",
+          coverUrl: playable[0]?.coverUrl ?? null,
+          tracks: playable,
+        },
+        skipped: entries.length - playable.length,
+        queueIndexByEntry,
+      };
+    },
+    [coverUrl, trackByIdentity],
+  );
+
+  const playableCollection = useCallback(
+    (collection: SavedCollection) =>
+      playableEntries(collection.entries, {
+        id: collection.id,
+        title: collection.title,
+      }),
+    [playableEntries],
+  );
+
+  /** Build a playable Album whose tracks stream from IndexedDB blobs.
+   * Uses the album collection when present (so songs saved via a
+   * playlist still play in album order), else the legacy grouping. */
+  const playableAlbum = useCallback(
+    async (meta: SavedAlbumMeta): Promise<Album> => {
+      const collection = collectionById.get(albumCollectionId(meta.id));
+      const entries: SavedCollectionEntry[] = collection
+        ? collection.entries
+        : sortSavedTracks(tracks.filter((t) => t.albumId === meta.id)).map(
+            (track) => ({
+              key: track.songKey ?? `track:${track.id}`,
+              title: track.title,
+              artist: track.artist,
+            }),
+          );
+      const { album } = await playableEntries(entries, {
         id: meta.id,
         title: meta.title,
+      });
+      return {
+        ...album,
         artist: meta.artist,
         albumArtist: meta.albumArtist,
         year: meta.year,
         genre: meta.genre,
-        trackCount: playable.length,
         addedAt: meta.savedAt,
-        coverUrl: cover,
-        tracks: playable,
+        coverUrl: (await coverUrl(meta.id)) ?? album.coverUrl,
       };
     },
-    [coverUrl, tracks],
+    [collectionById, coverUrl, playableEntries, tracks],
   );
 
   return {
     albums,
     tracks,
+    collections,
+    collectionById,
     loaded,
     progress,
     storage,
     blobBytes,
     savedTrackIds,
     savedSongKeys,
-    savedCountByAlbum,
+    identityKeys,
     savedCountFor,
     stateFor,
     saveAlbum,
     saveTrack,
     saveSongs,
+    savePlaylist,
     removeAlbum,
-    removeTrack,
+    removeCollection,
+    removeFromCollection,
     coverUrl,
     playableAlbum,
+    playableCollection,
+    playableEntries,
     reload,
   };
 }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, formatTime } from "../api";
-import type { Album, Song, Track } from "../api";
+import type { Album, PlaylistEntryInput, Song, Track } from "../api";
 import type { Offline } from "../hooks/useOffline";
 import type { Player } from "../hooks/usePlayer";
-import { formatBytes, progressPercent } from "../offlineLogic";
+import { ALL_MUSIC_COLLECTION_ID, formatBytes, progressPercent } from "../offlineLogic";
+import { entryFromSong } from "../playlistLogic";
 import {
   downloadSelection,
   isSongSaved,
@@ -49,6 +50,7 @@ export function AllMusic({
   player,
   offline,
   notify,
+  addToPlaylist,
 }: {
   albums: Album[];
   search: string;
@@ -56,6 +58,7 @@ export function AllMusic({
   player: Player;
   offline: Offline;
   notify: (message: string) => void;
+  addToPlaylist: (entries: PlaylistEntryInput[], label: string) => void;
 }) {
   const [songs, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
@@ -101,6 +104,10 @@ export function AllMusic({
       downloadSelection(visible, offline.savedTrackIds, offline.savedSongKeys),
     [visible, offline.savedSongKeys, offline.savedTrackIds],
   );
+  const allMusicCollection = offline.collectionById.get(ALL_MUSIC_COLLECTION_ID);
+  const allClaimed =
+    visible.length > 0 &&
+    visible.every((song) => allMusicCollection?.songKeys.includes(song.key));
   const saving = offline.progress["all-music"] ?? null;
   const percent = saving ? progressPercent(saving.done, saving.total) : null;
 
@@ -136,14 +143,14 @@ export function AllMusic({
   function playAll() {
     if (!visible.length) return;
     player.setShuffle(false);
-    player.playAlbum(queueAlbum(visible), 0);
+    player.playAlbum(queueAlbum(visible), 0, { kind: "all-music" });
   }
 
   function shuffleAll() {
     if (!visible.length) return;
     player.setShuffle(true);
     const index = Math.floor(Math.random() * visible.length);
-    player.playAlbum(queueAlbum(visible), index);
+    player.playAlbum(queueAlbum(visible), index, { kind: "all-music" });
   }
 
   function chooseSort(next: SongSort) {
@@ -200,16 +207,18 @@ export function AllMusic({
         </button>
         <button
           className={outline}
-          disabled={Boolean(saving) || selection.count === 0}
+          disabled={Boolean(saving) || (selection.count === 0 && allClaimed)}
           onClick={() => setConfirmAll(true)}
         >
-          <Icon name={selection.count === 0 && visible.length ? "check" : "download"} size={17} />
+          <Icon name={selection.count === 0 && allClaimed ? "check" : "download"} size={17} />
           {saving
             ? `Saving ${saving.done}/${saving.total}… ${percent}%`
             : selection.count === 0
-              ? visible.length
+              ? allClaimed
                 ? "All saved on device"
-                : "Download all"
+                : visible.length
+                  ? "Save all to device"
+                  : "Download all"
               : `Download all (${selection.count})`}
         </button>
       </div>
@@ -311,7 +320,7 @@ export function AllMusic({
                 className="flex min-w-0 items-center gap-1 border-b border-line px-1 last:border-0 sm:gap-3 sm:px-3"
               >
                 <button
-                  onClick={() => player.playAlbum(queueAlbum(visible), index)}
+                  onClick={() => player.playAlbum(queueAlbum(visible), index, { kind: "all-music" })}
                   aria-label={`${active && player.playing ? "Pause" : "Play"} ${song.title}`}
                   className={iconButton}
                 >
@@ -341,16 +350,30 @@ export function AllMusic({
                   {formatTime(song.duration)}
                 </span>
                 <button
+                  className={iconButton}
+                  title="Add to playlist"
+                  aria-label={`Add ${song.title} to a playlist`}
+                  onClick={() => addToPlaylist([entryFromSong(song)], `“${song.title}”`)}
+                >
+                  <Icon name="playlist" size={18} />
+                </button>
+                <button
                   className={`${iconButton} ${saved ? "!text-lime" : ""}`}
                   disabled={Boolean(saving)}
-                  title={saved ? "Saved offline" : "Download to device"}
+                  title={
+                    saved
+                      ? allMusicCollection?.songKeys.includes(song.key)
+                        ? "Saved offline"
+                        : "Saved offline — press to keep for All music"
+                      : "Download to device"
+                  }
                   aria-label={
                     saved
                       ? `${song.title} saved offline`
                       : `Download ${song.title} to device`
                   }
                   onClick={() => {
-                    if (saved) {
+                    if (saved && allMusicCollection?.songKeys.includes(song.key)) {
                       notify("Already saved on this device.");
                       return;
                     }
@@ -367,16 +390,17 @@ export function AllMusic({
       {confirmAll && (
         <Modal title="Download to this device?" close={() => setConfirmAll(false)}>
           <p className="text-sm text-muted">
-            {selection.count} {selection.count === 1 ? "song" : "songs"} not
-            yet on this device, about {formatBytes(selection.bytes)}. Songs
-            already saved are skipped, and each song is stored once.
+            {selection.count > 0
+              ? `${selection.count} ${selection.count === 1 ? "song" : "songs"} not yet on this device, about ${formatBytes(selection.bytes)}. Songs already saved are skipped, and each song is stored once.`
+              : "Every song is already on this device. This keeps them saved for All music, so removing an album or playlist download will not take them away."}
           </p>
           <div className="mt-5 flex flex-wrap justify-end gap-2">
             <button className={outline} onClick={() => setConfirmAll(false)}>
               Cancel
             </button>
             <button className={solid} onClick={() => void downloadAll()}>
-              <Icon name="download" size={17} /> Download {selection.count}
+              <Icon name="download" size={17} />{" "}
+              {selection.count > 0 ? `Download ${selection.count}` : "Save all"}
             </button>
           </div>
         </Modal>

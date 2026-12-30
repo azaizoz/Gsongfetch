@@ -1,7 +1,8 @@
-import type { Album } from "../api";
+import type { Album, PlaylistEntryInput } from "../api";
 import type { Offline } from "../hooks/useOffline";
 import type { Player } from "../hooks/usePlayer";
-import { formatBytes, progressPercent } from "../offlineLogic";
+import { albumCollectionId, formatBytes, progressPercent } from "../offlineLogic";
+import { entriesFromAlbum, entryFromTrack } from "../playlistLogic";
 import { AlbumArt } from "./Art";
 import { TrackRow } from "./AlbumCard";
 import { Icon } from "./Icon";
@@ -12,11 +13,13 @@ export function AlbumPage({
   back,
   player,
   offline,
+  addToPlaylist,
 }: {
   album: Album;
   back: () => void;
   player: Player;
   offline: Offline;
+  addToPlaylist: (entries: PlaylistEntryInput[], label: string) => void;
 }) {
   const discs = [...new Set(album.tracks.map((t) => t.disc))];
   const meta = [
@@ -30,6 +33,12 @@ export function AlbumPage({
   const saved = offline.stateFor(album);
   const savedCount = offline.savedCountFor(album);
   const saving = offline.progress[album.id] ?? null;
+  const albumCollection = offline.collectionById.get(albumCollectionId(album.id));
+  const claimed =
+    albumCollection !== undefined &&
+    album.tracks.every((track) =>
+      albumCollection.songKeys.includes(track.songKey ?? `track:${track.id}`),
+    );
   const percent = saving ? progressPercent(saving.done, saving.total) : null;
 
   async function removeSaved() {
@@ -71,19 +80,29 @@ export function AlbumPage({
             </button>
             <button
               className={outline}
-              disabled={Boolean(saving) || saved === "all"}
+              disabled={Boolean(saving) || (saved === "all" && claimed)}
               onClick={() => void offline.saveAlbum(album)}
             >
-              <Icon name={saved === "all" ? "check" : "download"} size={17} />
+              <Icon name={saved === "all" && claimed ? "check" : "download"} size={17} />
               {saving
                 ? `Saving ${saving.done}/${saving.total}… ${percent}%`
                 : saved === "all"
-                  ? "Saved offline"
+                  ? claimed
+                    ? "Saved offline"
+                    : "Save album to device"
                   : saved === "partial"
                     ? `Download to device (${savedCount}/${album.tracks.length} saved)`
                     : "Download to device"}
             </button>
-            {saved !== "none" && !saving && (
+            <button
+              className={outline}
+              onClick={() =>
+                addToPlaylist(entriesFromAlbum(album), `“${album.title}”`)
+              }
+            >
+              <Icon name="playlist" size={17} /> Add album to playlist
+            </button>
+            {albumCollection && !saving && (
               <button className={outline} onClick={() => void removeSaved()}>
                 <Icon name="trash" size={17} /> Remove from device
               </button>
@@ -127,6 +146,18 @@ export function AlbumPage({
                   playing={player.playing}
                   saved={offline.savedTrackIds.has(track.id) || (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey))}
                   action={
+                    <>
+                    <button
+                      className={iconButton}
+                      title="Add to playlist"
+                      aria-label={`Add ${track.title} to a playlist`}
+                      onClick={() => {
+                        const entry = entryFromTrack(track);
+                        if (entry) addToPlaylist([entry], `“${track.title}”`);
+                      }}
+                    >
+                      <Icon name="playlist" size={18} />
+                    </button>
                     <button
                       className={`${iconButton} ${offline.savedTrackIds.has(track.id) || (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey)) ? "!text-lime" : ""}`}
                       disabled={Boolean(saving)}
@@ -149,6 +180,7 @@ export function AlbumPage({
                         size={18}
                       />
                     </button>
+                    </>
                   }
                 />
               ) : null,

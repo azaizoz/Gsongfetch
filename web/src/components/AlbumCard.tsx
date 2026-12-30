@@ -17,6 +17,7 @@ export function AlbumCard({
   savedCount = 0,
   saving = null,
   save,
+  addToPlaylist,
 }: {
   album: Album;
   list: boolean;
@@ -26,6 +27,7 @@ export function AlbumCard({
   savedCount?: number;
   saving?: SaveProgress | null;
   save?: () => void;
+  addToPlaylist?: () => void;
 }) {
   const percent = saving ? progressPercent(saving.done, saving.total) : null;
   return (
@@ -93,6 +95,16 @@ export function AlbumCard({
             ) : (
               <Icon name={saved === "all" ? "check" : "download"} size={18} />
             )}
+          </button>
+        )}
+        {addToPlaylist && (
+          <button
+            onClick={addToPlaylist}
+            className={iconButton}
+            aria-label={`Add ${album.title} to a playlist`}
+            title="Add album to playlist"
+          >
+            <Icon name="playlist" size={18} />
           </button>
         )}
         <button

@@ -4,7 +4,8 @@ Personal web front end for songfetch: login, library, album page and player
 (Phase 1), add album or single song, preview, job queue and Downloads
 (Phase 2 + PLAN-V2 Phase 2), and
 review of doubtful downloads with keep/delete (Phase 3), and an
-installable PWA with offline saved music (Phase 4). Flask serves the API and the built React frontend from one port,
+installable PWA with offline saved music (Phase 4), and playlists with
+player settings (PLAN-V2 Phase 3). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
 Never expose it to the public internet, and never use Tailscale Funnel.
 
@@ -238,3 +239,27 @@ browser refuses persistent storage (the Offline screen says which). Very
 large albums are fetched fully before the atomic write, so saving needs
 roughly the album's size in free memory/storage headroom. Offline playback
 covers saved tracks only — the rest of the library still needs the home PC.
+
+## PLAN-V2 Phase 3: playlists and player
+
+Playlists store song keys (plus a title/artist snapshot), never copies
+of files, in `data/web/playlists.json` (atomic write). Create, rename
+and delete playlists; add songs from All music, an album page, the
+library, or the playlist's own song picker; reorder with up/down;
+deleting a playlist deletes no music. An entry whose song is not in
+the library yet keeps its place, is marked "Not downloaded yet", and
+is skipped when playing.
+
+Player settings — auto-continue (when a playlist ends, continue with
+the next one in your list), shuffle (random order without repeating
+until every song has played), and repeat off / playlist / one — are
+saved on the home PC in the same file, so phone and desktop share
+them. Changes made offline are kept on the device and sync when the
+home PC is reachable again.
+
+Offline, "Download playlist" stores each song once on the device,
+even if several playlists use it. Saved albums, playlists and
+All-music saves are tracked as collections in IndexedDB; removing one
+deletes audio only when no other saved collection still needs that
+song. The Offline screen lists saved playlists in list order, and
+offline playback skips songs that are not saved.

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { Album } from "../api";
+import type { Album, PlaylistEntryInput } from "../api";
 import type { Offline } from "../hooks/useOffline";
 import type { Player } from "../hooks/usePlayer";
+import { entriesFromAlbum } from "../playlistLogic";
 import { AlbumArt } from "./Art";
 import { AlbumCard } from "./AlbumCard";
 import { Icon } from "./Icon";
@@ -19,6 +20,7 @@ export function Library({
   open,
   player,
   offline,
+  addToPlaylist,
 }: {
   albums: Album[];
   featured: Album | null;
@@ -30,6 +32,7 @@ export function Library({
   open: (album: Album) => void;
   player: Player;
   offline: Offline;
+  addToPlaylist: (entries: PlaylistEntryInput[], label: string) => void;
 }) {
   const [list, setList] = useState(false);
   const [sort, setSort] = useState("Recently added");
@@ -197,6 +200,9 @@ export function Library({
                     savedCount={offline.savedCountFor(album)}
                     saving={offline.progress[album.id] ?? null}
                     save={() => void offline.saveAlbum(album)}
+                    addToPlaylist={() =>
+                      addToPlaylist(entriesFromAlbum(album), `“${album.title}”`)
+                    }
                   />
                 ))}
               </div>

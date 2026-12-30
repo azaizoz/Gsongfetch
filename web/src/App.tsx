@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { Album } from "./api";
+import type { Album, PlaylistEntryInput } from "./api";
 import { useJobs } from "./hooks/useJobs";
 import { useOffline } from "./hooks/useOffline";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePlayer } from "./hooks/usePlayer";
+import { usePlaylists } from "./hooks/usePlaylists";
+import { playlistQueue, playlistsAfter } from "./playlistLogic";
 import { useReview } from "./hooks/useReview";
 import { Add } from "./components/Add";
 import { AllMusic } from "./components/AllMusic";
@@ -14,16 +16,18 @@ import { Icon } from "./components/Icon";
 import { Library } from "./components/Library";
 import { Login } from "./components/Login";
 import { Offline } from "./components/Offline";
+import { AddToPlaylist, Playlists } from "./components/Playlists";
 import { Player } from "./components/Player";
 import { Review } from "./components/Review";
 import { Empty, Logo } from "./components/ui";
 import { iconButton, outline, solid } from "./styles";
 
-type View = "Library" | "All music" | "Album" | "Downloads" | "Review" | "Offline" | "Add";
+type View = "Library" | "All music" | "Playlists" | "Album" | "Downloads" | "Review" | "Offline" | "Add";
 
 const NAV = [
   { label: "Library", icon: "library" },
   { label: "All music", icon: "music" },
+  { label: "Playlists", icon: "playlist" },
   { label: "Downloads", icon: "download" },
   { label: "Review", icon: "review" },
   { label: "Offline", icon: "device" },
@@ -58,7 +62,26 @@ export default function App() {
   const explicitOffline = useRef(false);
 
   const notify = useCallback((message: string) => setToast(message), []);
-  const player = usePlayer(notify);
+  const playlistsState = usePlaylists(auth === "in", notify);
+  const player = usePlayer(
+    notify,
+    playlistsState.settings,
+    playlistsState.updateSettings,
+  );
+  const [addToPlaylistRequest, setAddToPlaylistRequest] = useState<{
+    entries: PlaylistEntryInput[];
+    label: string;
+  } | null>(null);
+  const addToPlaylist = useCallback(
+    (entries: PlaylistEntryInput[], label: string) => {
+      if (!entries.length) {
+        notify("These songs have no stable song key yet, so they cannot join a playlist.");
+        return;
+      }
+      setAddToPlaylistRequest({ entries, label });
+    },
+    [notify],
+  );
   const offline = useOffline(notify);
   const library = useLibrary(auth === "in");
   const jobs = useJobs(auth === "in");
@@ -124,6 +147,65 @@ export default function App() {
     });
     return run;
   }, [notify]);
+
+  // Auto-continue: when a playlist ends, the next playlist in the
+  // list with something playable follows. Online playlists resolve
+  // against the library; saved (offline) playlists follow the saved
+  // order and skip unsaved songs.
+  const { setContinuation } = player;
+  const serverPlaylists = playlistsState.playlists;
+  const savedCollections = offline.collections;
+  const playableCollection = offline.playableCollection;
+  useEffect(() => {
+    setContinuation(async (queue) => {
+      if (queue.kind === "playlist" && queue.playlistId) {
+        for (const next of playlistsAfter(serverPlaylists, queue.playlistId)) {
+          const { album } = playlistQueue(next);
+          if (album.tracks.length) {
+            return {
+              album,
+              index: 0,
+              context: {
+                kind: "playlist" as const,
+                playlistId: next.id,
+                playlistName: next.name,
+              },
+            };
+          }
+        }
+        return null;
+      }
+      if (queue.kind === "offline-playlist" && queue.playlistId) {
+        const saved = savedCollections
+          .filter((c) => c.kind === "playlist")
+          .sort(
+            (a, b) =>
+              (a.order ?? Number.MAX_SAFE_INTEGER) -
+                (b.order ?? Number.MAX_SAFE_INTEGER) ||
+              a.updatedAt.localeCompare(b.updatedAt),
+          );
+        const at = saved.findIndex((c) => c.playlistId === queue.playlistId);
+        if (at < 0) return null;
+        for (const next of saved.slice(at + 1)) {
+          const { album } = await playableCollection(next);
+          if (album.tracks.length) {
+            return {
+              album,
+              index: 0,
+              context: {
+                kind: "offline-playlist" as const,
+                playlistId: next.playlistId,
+                playlistName: next.title,
+              },
+            };
+          }
+        }
+        return null;
+      }
+      return null;
+    });
+    return () => setContinuation(null);
+  }, [playableCollection, savedCollections, serverPlaylists, setContinuation]);
 
   useEffect(() => {
     void checkConnection();
@@ -232,6 +314,8 @@ export default function App() {
                   if (item.label === "Library") setSearch("");
                   if (item.label === "Downloads") void jobs.reload();
                   if (item.label === "Review") void review.reload();
+                  if (item.label === "Playlists")
+                    void playlistsState.reload().catch(() => undefined);
                   setView(item.label);
                   window.scrollTo(0, 0);
                 }}
@@ -410,7 +494,9 @@ export default function App() {
                   ? "Review needs your home PC"
                   : view === "Add"
                     ? "Adding music needs your home PC"
-                    : "Library needs your home PC",
+                    : view === "Playlists"
+                      ? "Playlists need your home PC"
+                      : "Library needs your home PC",
               reachable
                 ? "Sign in to reach your home PC, or listen to music saved on this device."
                 : "Your home PC is unreachable right now. Music saved on this device still plays.",
@@ -454,9 +540,17 @@ export default function App() {
               player={player}
               offline={offline}
               notify={notify}
+              addToPlaylist={addToPlaylist}
+            />
+          ) : view === "Playlists" ? (
+            <Playlists
+              state={playlistsState}
+              player={player}
+              offline={offline}
+              notify={notify}
             />
           ) : view === "Album" && album ? (
-            <AlbumPage album={album} back={() => setView("Library")} player={player} offline={offline} />
+            <AlbumPage album={album} back={() => setView("Library")} player={player} offline={offline} addToPlaylist={addToPlaylist} />
           ) : (
             <Library
               albums={library.albums}
@@ -469,10 +563,20 @@ export default function App() {
               open={open}
               player={player}
               offline={offline}
+              addToPlaylist={addToPlaylist}
             />
           )}
         </main>
       </div>
+      {addToPlaylistRequest && online && (
+        <AddToPlaylist
+          state={playlistsState}
+          entries={addToPlaylistRequest.entries}
+          label={addToPlaylistRequest.label}
+          close={() => setAddToPlaylistRequest(null)}
+          notify={notify}
+        />
+      )}
       <Player player={player} />
       <nav
         aria-label="Mobile navigation"
@@ -489,6 +593,8 @@ export default function App() {
                 if (item.label === "Library") setSearch("");
                 if (item.label === "Downloads") void jobs.reload();
                 if (item.label === "Review") void review.reload();
+                if (item.label === "Playlists")
+                  void playlistsState.reload().catch(() => undefined);
                 setView(item.label);
                 window.scrollTo(0, 0);
               }}
@@ -496,7 +602,7 @@ export default function App() {
               className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-sm font-semibold ${active ? "text-lime" : "text-muted"}`}
             >
               <Icon name={item.icon} size={20} />
-              <span>{item.label}</span>
+              <span className="text-[11px] leading-tight">{item.label}</span>
               {item.label === "Downloads" && jobs.activeJobs > 0 && (
                 <span className="absolute right-[calc(50%-26px)] top-1.5 rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
                   {jobs.activeJobs}

@@ -51,6 +51,55 @@ export type Song = {
 
 export type SongsResponse = { songs: Song[]; count: number };
 
+/** Player settings, persisted on the home PC so phone and desktop
+ * share them (PLAN-V2 Phase 3). */
+export type RepeatMode = "off" | "playlist" | "one";
+export type PlayerSettings = {
+  autoContinue: boolean;
+  shuffle: boolean;
+  repeat: RepeatMode;
+};
+export const DEFAULT_SETTINGS: PlayerSettings = {
+  autoContinue: true,
+  shuffle: false,
+  repeat: "off",
+};
+
+/** One playlist entry: a song key plus a title/artist snapshot. An
+ * entry whose song is not in the library yet (available=false) keeps
+ * its place and appears when the song arrives (Phase 4). */
+export type PlaylistEntry = {
+  key: string;
+  title: string;
+  artist: string;
+  available: boolean;
+  song: Song | null;
+};
+
+export type Playlist = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  entries: PlaylistEntry[];
+  songCount: number;
+  availableCount: number;
+  duration: number;
+  size: number;
+};
+
+export type PlaylistsResponse = {
+  playlists: Playlist[];
+  settings: PlayerSettings;
+};
+
+/** What the client sends to add songs: key + snapshot, never files. */
+export type PlaylistEntryInput = {
+  key: string;
+  title?: string;
+  artist?: string;
+};
+
 export type LibraryResponse = {
   albums: Album[];
   featuredAlbumId: string | null;
@@ -183,6 +232,50 @@ export const api = {
     request<{ ok: boolean; id: string; action: string }>(
       `/api/review/${encodeURIComponent(id)}`,
       { method: "POST", body: JSON.stringify({ action }) },
+      8000,
+    ),
+  // Playlists + player settings (PLAN-V2 Phase 3).
+  playlists: () => request<PlaylistsResponse>("/api/playlists", {}, 8000),
+  createPlaylist: (name: string) =>
+    request<{ playlist: Playlist }>(
+      "/api/playlists",
+      { method: "POST", body: JSON.stringify({ name }) },
+      8000,
+    ),
+  renamePlaylist: (id: string, name: string) =>
+    request<{ playlist: Playlist }>(
+      `/api/playlists/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify({ name }) },
+      8000,
+    ),
+  deletePlaylist: (id: string) =>
+    request<{ ok: boolean; id: string }>(
+      `/api/playlists/${encodeURIComponent(id)}`,
+      { method: "DELETE", body: JSON.stringify({}) },
+      8000,
+    ),
+  addPlaylistEntries: (id: string, entries: PlaylistEntryInput[]) =>
+    request<{ playlist: Playlist; added: number }>(
+      `/api/playlists/${encodeURIComponent(id)}/entries`,
+      { method: "POST", body: JSON.stringify({ entries }) },
+      8000,
+    ),
+  removePlaylistEntry: (id: string, index: number) =>
+    request<{ playlist: Playlist }>(
+      `/api/playlists/${encodeURIComponent(id)}/entries/${index}`,
+      { method: "DELETE", body: JSON.stringify({}) },
+      8000,
+    ),
+  movePlaylistEntry: (id: string, from: number, to: number) =>
+    request<{ playlist: Playlist }>(
+      `/api/playlists/${encodeURIComponent(id)}/move`,
+      { method: "POST", body: JSON.stringify({ from, to }) },
+      8000,
+    ),
+  updatePlayerSettings: (settings: Partial<PlayerSettings>) =>
+    request<{ settings: PlayerSettings }>(
+      "/api/player-settings",
+      { method: "PATCH", body: JSON.stringify(settings) },
       8000,
     ),
 };
