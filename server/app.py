@@ -14,6 +14,9 @@ writes nothing) then confirm (server/ytimport.py).
 PLAN-V2 Phase 5: all songs of an artist -- search, discography
 preview (writes nothing), confirm queues chunked batches that can be
 paused/resumed/cancelled between batches (server/artist.py).
+PLAN-V2 Phase 6: Discover -- public YouTube playlists for library
+artists, no account, cached, stale-labelled on failure; a suggestion
+only opens the Phase 4 import preview (server/discover.py).
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -40,6 +43,7 @@ from .library import MIMETYPES, scan_library, scan_songs
 from .playlists import PlaylistError, PlaylistManager
 from .review import ReviewError, ReviewManager
 from .artist import ArtistManager, validate_artist_search_input
+from .discover import DiscoverManager
 from .ytimport import ImportError_, ImportManager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -52,6 +56,9 @@ IMPORT_LIMIT = 20        # playlist import calls per minute per IP
 IMPORT_WINDOW = 60.0
 ARTIST_LIMIT = 20        # artist Deezer calls per minute per IP
 ARTIST_WINDOW = 60.0
+DISCOVER_LIMIT = 30      # cached Discover loads per minute per IP
+DISCOVER_REFRESH_LIMIT = 5   # forced Discover refetches per minute
+DISCOVER_WINDOW = 60.0
 
 # Phase 4: fonts are self-hosted, so no Google origins remain. blob: is
 # for saved-music playback/artwork; worker-src/manifest-src pin the PWA
@@ -81,6 +88,9 @@ def _config(overrides=None):
         "SONG_LIMIT": SONG_LIMIT,
         "IMPORT_LIMIT": IMPORT_LIMIT,
         "ARTIST_LIMIT": ARTIST_LIMIT,
+        "DISCOVER_LIMIT": DISCOVER_LIMIT,
+        "DISCOVER_REFRESH_LIMIT": DISCOVER_REFRESH_LIMIT,
+        "DISCOVER_SEARCH_FN": None,
         "FREE_BYTES_FN": None,
         "YTDLP_FN": None,
         "YT_IMPORT_MAX": None,
@@ -127,12 +137,17 @@ def create_app(overrides=None):
     app.extensions["songfetch_yt_import"] = yt_import
     artist = ArtistManager(jobs)
     app.extensions["songfetch_artist"] = artist
+    discover = DiscoverManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"],
+                               search_fn=cfg.get("DISCOVER_SEARCH_FN"))
+    app.extensions["songfetch_discover"] = discover
     if cfg.get("START_WORKER", True):
         jobs.start()
     login_attempts = {}  # ip -> [timestamps]
     song_attempts = {}   # ip -> [timestamps] for Deezer song calls
     import_attempts = {}  # ip -> [timestamps] for playlist imports
     artist_attempts = {}  # ip -> [timestamps] for artist calls
+    discover_attempts = {}  # ip -> [timestamps] for Discover loads
+    discover_refresh_attempts = {}  # ip -> [timestamps] for refetches
 
     # -- helpers ---------------------------------------------------------
     def error(message, status):
@@ -623,6 +638,45 @@ def create_app(overrides=None):
     def create_artist_job():
         return artist_call(
             lambda: artist.confirm(request.get_json(silent=True)), 201)
+
+    # -- PLAN-V2 Phase 6: Discover -----------------------------------
+    def discover_rate_limited(refresh):
+        # Cached loads and forced refetches have separate buckets: a
+        # refetch runs yt-dlp searches, a cached load does not.
+        bucket = discover_refresh_attempts if refresh \
+            else discover_attempts
+        limit = cfg.get("DISCOVER_REFRESH_LIMIT",
+                        DISCOVER_REFRESH_LIMIT) if refresh \
+            else cfg.get("DISCOVER_LIMIT", DISCOVER_LIMIT)
+        now = time.monotonic()
+        ip = request.remote_addr or "unknown"
+        attempts = [t for t in bucket.get(ip, [])
+                    if now - t < DISCOVER_WINDOW]
+        if len(attempts) >= limit:
+            bucket[ip] = attempts
+            return error("too many Discover requests, wait a minute",
+                         429)
+        attempts.append(now)
+        bucket[ip] = attempts
+        return None
+
+    @app.get("/api/discover")
+    def discover_suggestions():
+        denied = require_auth()
+        if denied:
+            return denied
+        refresh = request.args.get("refresh") in ("1", "true")
+        limited = discover_rate_limited(refresh)
+        if limited:
+            return limited
+        try:
+            return jsonify(discover.discover(refresh=refresh))
+        except Exception:
+            # Discover must never break the app: an honest empty
+            # section, not an error page.
+            return jsonify(available=False, stale=False,
+                           reason="unavailable", fetchedAt=None,
+                           artists=[], groups=[], total=0)
 
     @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(_rest):
