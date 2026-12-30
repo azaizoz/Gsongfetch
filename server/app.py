@@ -5,6 +5,8 @@ Phase 2: add album, preview, job queue, Downloads (server/jobs.py).
 Phase 3: review doubtful downloads, keep/delete (server/review.py).
 Phase 4: PWA shell (manifest, service worker, self-hosted fonts) and
 offline saved music in the browser (IndexedDB); no new API endpoints.
+PLAN-V2 Phase 2: single-song Deezer search/preview/job on the same
+queue (server/jobs.py); the client sends only a Deezer track ID.
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -25,7 +27,8 @@ from datetime import timedelta
 from flask import Flask, jsonify, request, send_file, send_from_directory, session
 from werkzeug.security import check_password_hash
 
-from .jobs import JobError, JobManager, validate_album_input
+from .jobs import (JobError, JobManager, validate_album_input,
+                   validate_song_id_input, validate_song_search_input)
 from .library import MIMETYPES, scan_library, scan_songs
 from .review import ReviewError, ReviewManager
 
@@ -33,6 +36,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = "0.1.0"
 LOGIN_LIMIT = 5          # attempts per minute per IP
 LOGIN_WINDOW = 60.0
+SONG_LIMIT = 20          # single-song Deezer calls per minute per IP
+SONG_WINDOW = 60.0
 
 # Phase 4: fonts are self-hosted, so no Google origins remain. blob: is
 # for saved-music playback/artwork; worker-src/manifest-src pin the PWA
@@ -58,6 +63,8 @@ def _config(overrides=None):
         "WEB_DIST": os.path.join(ROOT, "web", "dist"),
         "PORT": int(os.environ.get("SONGFETCH_PORT") or 8770),
         "LOOKUP_FN": None,
+        "DEEZER_FN": None,
+        "SONG_LIMIT": SONG_LIMIT,
         "JOB_RUNNER": None,
         "START_WORKER": True,
         "POLL_INTERVAL": 2.0,
@@ -84,13 +91,15 @@ def create_app(overrides=None):
     jobs = JobManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"],
                       lookup_fn=cfg.get("LOOKUP_FN"),
                       runner=cfg.get("JOB_RUNNER"),
-                      poll_interval=cfg.get("POLL_INTERVAL", 2.0))
+                      poll_interval=cfg.get("POLL_INTERVAL", 2.0),
+                      deezer_fn=cfg.get("DEEZER_FN"))
     app.extensions["songfetch_jobs"] = jobs
     review = ReviewManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"])
     app.extensions["songfetch_review"] = review
     if cfg.get("START_WORKER", True):
         jobs.start()
     login_attempts = {}  # ip -> [timestamps]
+    song_attempts = {}   # ip -> [timestamps] for Deezer song calls
 
     # -- helpers ---------------------------------------------------------
     def error(message, status):
@@ -278,6 +287,69 @@ def create_app(overrides=None):
             return jsonify(error=exc.message, **exc.extra), exc.status
         except Exception:
             return error("album lookup failed, try again", 502)
+
+
+    # -- PLAN-V2 Phase 2: single song ----------------------------------
+    def song_rate_limited():
+        now = time.monotonic()
+        ip = request.remote_addr or "unknown"
+        attempts = [t for t in song_attempts.get(ip, [])
+                    if now - t < SONG_WINDOW]
+        if len(attempts) >= cfg.get("SONG_LIMIT", SONG_LIMIT):
+            song_attempts[ip] = attempts
+            return error("too many song searches, wait a minute", 429)
+        attempts.append(now)
+        song_attempts[ip] = attempts
+        return None
+
+    @app.post("/api/song-search")
+    def song_search():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            request_data = validate_song_search_input(
+                request.get_json(silent=True))
+            limited = song_rate_limited()
+            if limited:
+                return limited
+            return jsonify(jobs.search_songs(request_data))
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+        except Exception:
+            return error("song search failed, try again", 502)
+
+    @app.post("/api/song-preview")
+    def song_preview():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            dz_id = validate_song_id_input(request.get_json(silent=True))
+            limited = song_rate_limited()
+            if limited:
+                return limited
+            return jsonify(jobs.preview_song(dz_id))
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+        except Exception:
+            return error("song lookup failed, try again", 502)
+
+    @app.post("/api/song-jobs")
+    def create_song_job():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            dz_id = validate_song_id_input(request.get_json(silent=True))
+            limited = song_rate_limited()
+            if limited:
+                return limited
+            return jsonify(job=jobs.create_song_job(dz_id)), 201
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+        except Exception:
+            return error("song lookup failed, try again", 502)
 
     @app.get("/api/jobs")
     def list_jobs():

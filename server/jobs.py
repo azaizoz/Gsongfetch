@@ -1,5 +1,12 @@
 """Phase 2: album preview, download job queue and progress.
 
+PLAN-V2 Phase 2 adds single-song search/preview/jobs on the same queue:
+a picked Deezer track becomes a one-row batch in exactly the album row
+format, so run.sh/get.py (matching, sound check, Review, added.jsonl)
+and the Phase 1 song-key owned check work unchanged. The client only
+ever sends a Deezer track ID; title/artist/album/cover are re-fetched
+server-side and treated as untrusted text.
+
 One job at a time, FIFO. Jobs live in $SONGFETCH_DATA/web/jobs.json
 (written atomically) and survive restarts: a job left running/busy is
 requeued on startup because get.py skips songs already downloaded.
@@ -19,6 +26,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 
 from . import songkeys
@@ -27,6 +37,13 @@ from .library import scan_songs
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTIVE_STATES = ("queued", "running", "busy")
 BATCH_RE = re.compile(r"^\d{2,}$")
+# Single-song Deezer calls are bounded: one attempt, short timeout,
+# capped body, fixed host. (The album lookup keeps wishlist's own
+# deezer() pacing/retries untouched.)
+DEEZER_TIMEOUT = 8.0
+DEEZER_MAX_BYTES = 1024 * 1024
+SONG_SEARCH_FETCH = 15     # candidates fetched; at most 5 are shown
+SONG_SEARCH_SHOW = 5
 
 
 class JobError(Exception):
@@ -41,31 +58,157 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _clean_input_field(body, field, cap):
+    value = body.get(field, "")
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise JobError(400, "%s must be text" % field)
+    value = value.strip()
+    if len(value) > cap:
+        raise JobError(400, "%s is too long" % field)
+    if "|" in value or value.startswith("#") or any(
+            ord(c) < 32 or ord(c) == 127 for c in value):
+        raise JobError(400, "%s contains characters that are not allowed"
+                       % field)
+    return value
+
+
 def validate_album_input(body):
     """Return {artist, album, year, genre} or raise JobError(400)."""
     if not isinstance(body, dict):
         raise JobError(400, "artist and album are required")
-    out = {}
-    for field, cap in (("artist", 200), ("album", 200),
-                       ("year", 4), ("genre", 100)):
-        value = body.get(field, "")
-        if value is None:
-            value = ""
-        if not isinstance(value, str):
-            raise JobError(400, "%s must be text" % field)
-        value = value.strip()
-        if len(value) > cap:
-            raise JobError(400, "%s is too long" % field)
-        if "|" in value or value.startswith("#") or any(
-                ord(c) < 32 or ord(c) == 127 for c in value):
-            raise JobError(400, "%s contains characters that are not allowed"
-                           % field)
-        out[field] = value
+    out = {field: _clean_input_field(body, field, cap)
+           for field, cap in (("artist", 200), ("album", 200),
+                              ("year", 4), ("genre", 100))}
     if not out["artist"] or not out["album"]:
         raise JobError(400, "artist and album are required")
     if out["year"] and not re.fullmatch(r"\d{4}", out["year"]):
         raise JobError(400, "year must be four digits")
     return out
+
+
+def validate_song_search_input(body):
+    """Return {artist, title} (artist optional) or raise JobError(400).
+
+    Same character rules as the album form: no "|", no newline/control
+    characters, no leading "#"."""
+    if not isinstance(body, dict):
+        raise JobError(400, "song title is required")
+    out = {"artist": _clean_input_field(body, "artist", 200),
+           "title": _clean_input_field(body, "title", 200)}
+    if not out["title"]:
+        raise JobError(400, "song title is required")
+    return out
+
+
+def validate_song_id_input(body):
+    """Return the picked Deezer track ID or raise JobError(400).
+
+    Only the ID comes from the client; everything else about the song
+    is re-fetched from Deezer server-side."""
+    dz_id = body.get("dzId") if isinstance(body, dict) else None
+    if isinstance(dz_id, bool) or not isinstance(dz_id, int) \
+            or not 1 <= dz_id <= 999999999999:
+        raise JobError(400, "a valid song id is required")
+    return dz_id
+
+
+def _deezer_get(path):
+    """One bounded Deezer API call. {} = not found; JobError(502) when
+    Deezer cannot be reached or answers nonsense. The host is fixed;
+    `path` is built server-side from validated input only."""
+    request = urllib.request.Request(
+        "https://api.deezer.com/" + path,
+        headers={"User-Agent": "songfetch/0.1"})
+    try:
+        with urllib.request.urlopen(request,
+                                    timeout=DEEZER_TIMEOUT) as response:
+            raw = response.read(DEEZER_MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {}
+        raise JobError(502, "Deezer lookup failed, try again")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise JobError(502, "Deezer lookup failed, try again")
+    if len(raw) > DEEZER_MAX_BYTES:
+        raise JobError(502, "Deezer lookup failed, try again")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise JobError(502, "Deezer lookup failed, try again")
+    if not isinstance(data, dict):
+        raise JobError(502, "Deezer lookup failed, try again")
+    error = data.get("error")
+    if isinstance(error, dict):
+        if error.get("code") == 800:      # Deezer: no data
+            return {}
+        raise JobError(502, "Deezer lookup failed, try again")
+    return data
+
+
+def _deezer_text(value, cap=300):
+    """Untrusted Deezer text -> clean string, or "" when unusable.
+    Control characters become spaces; over-long values are refused
+    (never truncated into a different song identity)."""
+    if not isinstance(value, str):
+        return ""
+    text = "".join(c if ord(c) >= 32 and ord(c) != 127 else " "
+                   for c in value).strip()
+    return text if len(text) <= cap else ""
+
+
+def _deezer_cover_url(value):
+    """Only https covers on Deezer's image hosts are kept (the CSP
+    allows exactly those); anything else becomes "" (no cover)."""
+    if not isinstance(value, str) or len(value) > 500:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(value)
+    except ValueError:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host.endswith(".dzcdn.net") \
+            or parsed.username or parsed.password:
+        return ""
+    return value
+
+
+def _deezer_int(value, default=0, cap=10 ** 12):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value if 0 <= value <= cap else default
+
+
+def _song_candidate(raw):
+    """Validate one Deezer track dict (search result or track fetch).
+
+    Returns {dz, title, artist, album, album_id, duration, cover_url,
+    tn, disc} or None. The Deezer title is kept as-is: a picked live /
+    remix / remaster version stays that version (Phase 1 identity)."""
+    if not isinstance(raw, dict):
+        return None
+    dz = _deezer_int(raw.get("id"))
+    title = _deezer_text(raw.get("title"))
+    artist = _deezer_text((raw.get("artist") or {}).get("name")
+                          if isinstance(raw.get("artist"), dict) else "")
+    album = raw.get("album") if isinstance(raw.get("album"), dict) else {}
+    album_title = _deezer_text(album.get("title"))
+    duration = _deezer_int(raw.get("duration"), cap=4 * 3600)
+    if not dz or not title or not artist or not album_title \
+            or not duration:
+        return None
+    cover = ""
+    for key in ("cover_xl", "cover_big", "cover_medium", "cover"):
+        cover = _deezer_cover_url(album.get(key))
+        if cover:
+            break
+    return {"dz": dz, "title": title, "artist": artist,
+            "album": album_title,
+            "album_id": _deezer_int(album.get("id")),
+            "duration": duration, "cover_url": cover,
+            "tn": _deezer_int(raw.get("track_position"), 1, 999) or 1,
+            "disc": _deezer_int(raw.get("disk_number"), 1, 99) or 1}
 
 
 def _wishlist():
@@ -142,7 +285,7 @@ def preview_payload(entry, request):
 
 class JobManager:
     def __init__(self, data_dir, music_dir, lookup_fn=None, runner=None,
-                 poll_interval=2.0):
+                 poll_interval=2.0, deezer_fn=None):
         self.data_dir = data_dir
         self.music_dir = music_dir
         self.batches_dir = os.path.join(data_dir, "batches")
@@ -150,6 +293,7 @@ class JobManager:
         self.jobs_path = os.path.join(self.web_dir, "jobs.json")
         self.logs_dir = os.path.join(self.web_dir, "logs")
         self._lookup_fn = lookup_fn
+        self._deezer_fn = deezer_fn
         self._runner = runner or self._default_runner
         self.poll_interval = poll_interval
         self._lock = threading.RLock()
@@ -260,6 +404,239 @@ class JobManager:
     def preview(self, request):
         return preview_payload(self.lookup(request), request)
 
+    # -- single song (PLAN-V2 Phase 2) --------------------------------
+    def _deezer(self, path):
+        if self._deezer_fn is not None:
+            return self._deezer_fn(path)
+        return _deezer_get(path)
+
+    def _library_songs(self):
+        try:
+            return scan_songs(self.music_dir, self.data_dir)
+        except Exception:
+            return []
+
+    def _queued_batches_for(self, dz, artist, title, duration):
+        """Batch names already containing this song: same Deezer ID, or
+        same Phase 1 identity (main artist + title core + version
+        tokens) within +/-2s. Batches are never re-queued, exactly as
+        wishlist.lookup treats album tracks."""
+        if not os.path.isdir(self.batches_dir):
+            return []
+        identity = songkeys.title_identity(artist, title)
+        found = []
+        for name in sorted(os.listdir(self.batches_dir)):
+            if not re.fullmatch(r"\d+\.jsonl", name):
+                continue
+            for row in _load_jsonl(os.path.join(self.batches_dir, name)):
+                row_dz = row.get("dz") or songkeys.dz_from_row_id(
+                    row.get("id"))
+                if (dz and row_dz == dz) or (
+                        songkeys.title_identity(row.get("artist", ""),
+                                                row.get("title", ""))
+                        == identity
+                        and songkeys._durations_match(row.get("dur", 0),
+                                                      duration)):
+                    found.append(name[:-6])
+                    break
+        return found
+
+    def search_songs(self, request):
+        """Up to 5 Deezer matches for {artist, title}, each flagged
+        alreadyOwned (by song key) / alreadyQueued. Writes nothing."""
+        query = (request["artist"] + " " + request["title"]).strip()
+        data = self._deezer("search?limit=%d&q=%s" % (
+            SONG_SEARCH_FETCH, urllib.parse.quote(query)))
+        rows = data.get("data") if isinstance(data, dict) else None
+        if rows is None and data:
+            raise JobError(502, "Deezer lookup failed, try again")
+        songs = self._library_songs()
+        results, seen = [], set()
+        for raw in rows or []:
+            candidate = _song_candidate(raw)
+            if candidate is None or candidate["dz"] in seen:
+                continue
+            seen.add(candidate["dz"])
+            owned = songkeys.find_owned(
+                songs, dz=candidate["dz"], artist=candidate["artist"],
+                title=candidate["title"], duration=candidate["duration"])
+            queued = bool(self._queued_batches_for(
+                candidate["dz"], candidate["artist"], candidate["title"],
+                candidate["duration"]))
+            results.append({
+                "dzId": candidate["dz"],
+                "title": candidate["title"],
+                "artist": candidate["artist"],
+                "album": candidate["album"],
+                "albumId": candidate["album_id"] or None,
+                "duration": candidate["duration"],
+                "coverUrl": candidate["cover_url"] or None,
+                "alreadyOwned": owned is not None,
+                "ownedAlbum": owned.get("album") if owned else None,
+                "alreadyQueued": queued,
+            })
+            if len(results) >= SONG_SEARCH_SHOW:
+                break
+        return {"results": results, "count": len(results)}
+
+    def _fetch_song_row(self, dz_id):
+        """Re-fetch the picked track (and its album for the real album
+        artist / year / genre / cover) and build a batch row in exactly
+        the album-row format. Returns (row, meta)."""
+        track = self._deezer("track/%d" % dz_id)
+        candidate = _song_candidate(track)
+        if candidate is None or candidate["dz"] != dz_id:
+            raise JobError(422, "Song not found on Deezer.")
+        album_artist = candidate["artist"]
+        year = ""
+        release = track.get("release_date")
+        if isinstance(release, str) and re.match(r"\d{4}", release):
+            year = release[:4]
+        genre = ""
+        cover_url = candidate["cover_url"]
+        if candidate["album_id"]:
+            try:
+                album = self._deezer("album/%d" % candidate["album_id"])
+            except JobError:
+                album = {}      # track data alone is enough to queue
+            if isinstance(album, dict) \
+                    and _deezer_int(album.get("id")) == candidate["album_id"]:
+                artist = album.get("artist")
+                name = _deezer_text(artist.get("name"), 200) \
+                    if isinstance(artist, dict) else ""
+                if name:
+                    album_artist = name
+                release = album.get("release_date")
+                if isinstance(release, str) \
+                        and re.match(r"\d{4}", release):
+                    year = release[:4]
+                genres = album.get("genres")
+                genre_rows = genres.get("data") \
+                    if isinstance(genres, dict) else None
+                if isinstance(genre_rows, list) and genre_rows \
+                        and isinstance(genre_rows[0], dict):
+                    genre = _deezer_text(genre_rows[0].get("name"), 100)
+                cover_url = _deezer_cover_url(album.get("cover_xl")) \
+                    or cover_url
+        row = dict(id="dz%d" % candidate["dz"], dz=candidate["dz"],
+                   title=candidate["title"], artist=candidate["artist"],
+                   aa=album_artist, album=candidate["album"],
+                   tn=candidate["tn"], disc=candidate["disc"],
+                   dur=candidate["duration"], genre=genre, year=year,
+                   dz_album=candidate["album_id"], cover_url=cover_url)
+        meta = {"title": candidate["title"], "artist": candidate["artist"],
+                "albumArtist": album_artist, "album": candidate["album"],
+                "year": year, "genre": genre, "coverUrl": cover_url or None,
+                "duration": candidate["duration"]}
+        return row, meta
+
+    def _song_entry(self, dz_id):
+        """One-track entry shaped like a wishlist.lookup album entry, run
+        through the same already-owned filter as albums, plus the
+        already-queued batch check. Returns (entry, meta, queued)."""
+        row, meta = self._fetch_song_row(dz_id)
+        entry = {"input": {"artist": meta["albumArtist"],
+                           "album": meta["album"], "year": meta["year"],
+                           "genre": meta["genre"]},
+                 "found": True, "check": False,
+                 "matched": {"artist": meta["albumArtist"],
+                             "title": meta["album"],
+                             "cover_url": row["cover_url"],
+                             "year": meta["year"],
+                             "dz_album": row["dz_album"]},
+                 "tracks": [row], "dropped": [],
+                 "size_mb": row["dur"] * 0.0162}
+        entry = self._filter_owned(entry)
+        queued = []
+        if entry["tracks"]:
+            queued = self._queued_batches_for(
+                row["dz"], row["artist"], row["title"], row["dur"])
+            if queued:
+                entry = dict(entry)
+                entry["tracks"] = []
+                entry["dropped"] = list(entry["dropped"]) + [{
+                    "id": row["id"], "title": row["title"],
+                    "reason": "already queued"}]
+                entry["size_mb"] = 0.0
+        return entry, meta, queued
+
+    def preview_song(self, dz_id):
+        """Preview payload consistent with the album preview, plus the
+        song fields. Writes nothing."""
+        entry, meta, _queued = self._song_entry(dz_id)
+        payload = preview_payload(entry, entry["input"])
+        payload.update({
+            "kind": "song",
+            "dzId": dz_id,
+            "title": meta["title"],
+            "artist": meta["artist"],
+            "albumArtist": meta["albumArtist"],
+            "album": meta["album"],
+            "duration": meta["duration"],
+        })
+        if payload["alreadyOwned"]:
+            payload["warnings"] = [
+                "Already in your library — nothing to download."]
+        elif payload["alreadyQueued"]:
+            payload["warnings"] = [
+                "Already queued in an earlier batch. See Downloads; "
+                "retry that download instead of adding it again."]
+        else:
+            payload["warnings"] = []
+        return payload
+
+    def create_song_job(self, dz_id):
+        entry, meta, queued = self._song_entry(dz_id)
+        if not entry["tracks"]:
+            if any(d["reason"] == "already owned"
+                   for d in entry["dropped"]):
+                raise JobError(409, "Already in your library: %s - %s. "
+                                    "Nothing to download."
+                               % (meta["artist"], meta["title"]))
+            if queued:
+                raise JobError(
+                    409, "Already queued in an earlier batch. Retry that "
+                         "download instead of adding it again.",
+                    batches=queued)
+            raise JobError(409, "Nothing new to download.")
+        row = entry["tracks"][0]
+        wishlist = _wishlist()
+        with self._lock:
+            # Re-check under the lock so two quick confirms cannot
+            # queue the same song twice.
+            queued = self._queued_batches_for(
+                row["dz"], row["artist"], row["title"], row["dur"])
+            if queued:
+                raise JobError(
+                    409, "Already queued in an earlier batch. Retry that "
+                         "download instead of adding it again.",
+                    batches=queued)
+            batches = wishlist.write_batches([row],
+                                             batches_dir=self.batches_dir)
+            job = {
+                "id": "job_" + secrets.token_hex(6),
+                "kind": "song",
+                "title": meta["title"],
+                "artist": meta["artist"],
+                "album": meta["album"],
+                "year": meta["year"],
+                "genre": meta["genre"],
+                "coverUrl": meta["coverUrl"],
+                "matchedArtist": meta["albumArtist"],
+                "matchedAlbum": meta["album"],
+                "batches": batches,
+                "state": "queued",
+                "createdAt": _now(),
+                "startedAt": None,
+                "finishedAt": None,
+                "error": None,
+                "retryCount": 0,
+            }
+            self._jobs.append(job)
+            self._save()
+        self._wake.set()
+        return self.job_view(job)
+
     # -- jobs ------------------------------------------------------------
     def create_job(self, request):
         entry = self.lookup(request)
@@ -289,6 +666,7 @@ class JobManager:
             matched = entry["matched"] or {}
             job = {
                 "id": "job_" + secrets.token_hex(6),
+                "kind": "album",
                 "artist": request["artist"],
                 "album": request["album"],
                 "year": request["year"] or matched.get("year") or "",
