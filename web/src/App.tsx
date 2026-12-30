@@ -548,6 +548,11 @@ export default function App() {
               player={player}
               offline={offline}
               notify={notify}
+              goDownloads={() => {
+                void jobs.reload();
+                setView("Downloads");
+                window.scrollTo(0, 0);
+              }}
             />
           ) : view === "Album" && album ? (
             <AlbumPage album={album} back={() => setView("Library")} player={player} offline={offline} addToPlaylist={addToPlaylist} />

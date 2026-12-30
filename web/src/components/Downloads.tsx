@@ -128,6 +128,7 @@ export function Downloads({
                     </span>
                   </span>
                   {job.kind === "song" && <Badge>Song</Badge>}
+                  {job.kind === "import" && <Badge>Import</Badge>}
                   <Badge>
                     {doneWithErrors
                       ? "Done with errors"

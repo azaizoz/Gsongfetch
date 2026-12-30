@@ -54,7 +54,7 @@ test("isTimeoutError distinguishes timeout from other failures", () => {
 
 test("service worker: cache-first navigation, timed network, api untouched", () => {
   const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
-  assert.match(sw, /CACHE_VERSION = "v6"/);
+  assert.match(sw, /CACHE_VERSION = "v7"/);
   // Navigation returns the cached shell before any network answer.
   const nav = sw.slice(sw.indexOf('request.mode === "navigate"'));
   assert.ok(

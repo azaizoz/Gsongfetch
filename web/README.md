@@ -5,7 +5,8 @@ Personal web front end for songfetch: login, library, album page and player
 (Phase 2 + PLAN-V2 Phase 2), and
 review of doubtful downloads with keep/delete (Phase 3), and an
 installable PWA with offline saved music (Phase 4), and playlists with
-player settings (PLAN-V2 Phase 3). Flask serves the API and the built React frontend from one port,
+player settings (PLAN-V2 Phase 3), and YouTube playlist import
+(PLAN-V2 Phase 4). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
 Never expose it to the public internet, and never use Tailscale Funnel.
 
@@ -263,3 +264,31 @@ All-music saves are tracked as collections in IndexedDB; removing one
 deletes audio only when no other saved collection still needs that
 song. The Offline screen lists saved playlists in list order, and
 offline playback skips songs that are not saved.
+
+## PLAN-V2 Phase 4: import a YouTube playlist
+
+In **Playlists → Import from YouTube**, paste a public or unlisted
+YouTube / YouTube Music playlist link. The home PC reads it with
+yt-dlp (no account, no cookies; private playlists, Watch Later,
+Liked and radio/mix lists cannot be imported) and matches every song
+on Deezer. The preview writes nothing and shows, in the original
+order:
+
+- **Already have** — in your library by song key; linked, never
+  downloaded again.
+- **Matched** — same artist, title and version (live/remix/… must
+  agree) with a close length. Ticked by default; untick any song.
+- **Doubtful** — length differs, only a different version exists, or
+  several versions fit. **Not ticked by default**: pick the version
+  you want, or leave it out.
+- **Not found** — no Deezer match, or the video is deleted/private.
+  These cannot be imported.
+
+Confirming creates the playlist immediately in the original order
+(duplicates kept, downloaded once; if the name already exists a
+number is added) and queues one grouped download job for only the
+missing songs, through the same queue, sound check and Review as
+albums. Songs still downloading keep their place in the playlist,
+marked "Not downloaded yet", and appear when ready. Playlists are
+capped at the first 500 songs. A preview stays valid for 15 minutes
+and can be confirmed once.

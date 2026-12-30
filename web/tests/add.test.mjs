@@ -85,3 +85,15 @@ test("Downloads names song jobs by song and album jobs by album", () => {
   assert.equal(jobHeading(legacy), "Old Album");
   assert.equal(jobSubheading(legacy), "A");
 });
+
+test("Downloads names import jobs by playlist", () => {
+  const job = {
+    kind: "import",
+    title: "Road Mix",
+    artist: "YouTube playlist",
+    album: "Road Mix",
+    year: "",
+  };
+  assert.equal(jobHeading(job), "Road Mix");
+  assert.equal(jobSubheading(job), "YouTube playlist import");
+});

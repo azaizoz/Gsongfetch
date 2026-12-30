@@ -278,6 +278,22 @@ export const api = {
       { method: "PATCH", body: JSON.stringify(settings) },
       8000,
     ),
+  // Import a YouTube playlist (PLAN-V2 Phase 4): preview reads the
+  // playlist with yt-dlp and matches every song on Deezer server-side,
+  // so it gets a long but bounded timeout. Preview writes nothing;
+  // confirm creates the playlist and queues the missing songs.
+  importPreview: (url: string) =>
+    request<ImportPreview>(
+      "/api/import/preview",
+      { method: "POST", body: JSON.stringify({ url }) },
+      240000,
+    ),
+  importConfirm: (data: ImportConfirmRequest) =>
+    request<ImportConfirmResponse>(
+      "/api/import/confirm",
+      { method: "POST", body: JSON.stringify(data) },
+      120000,
+    ),
 };
 
 export const formatTime = (seconds: number) => {
@@ -373,7 +389,7 @@ export type JobTrack = {
 export type Job = {
   id: string;
   /** Absent on jobs saved before single songs existed (= album). */
-  kind?: "album" | "song";
+  kind?: "album" | "song" | "import";
   /** Song title, only for kind "song". */
   title?: string;
   artist: string;
@@ -438,3 +454,57 @@ export type ReviewItem = {
 };
 
 export type ReviewResponse = { items: ReviewItem[]; count: number };
+
+/** Import a YouTube playlist (PLAN-V2 Phase 4). */
+export type ImportStatus = "owned" | "matched" | "doubtful" | "notfound";
+
+export type ImportCandidate = {
+  dzId: number;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  coverUrl: string | null;
+  alreadyQueued: boolean;
+};
+
+export type ImportEntry = {
+  index: number;
+  title: string;
+  artist: string;
+  duration: number;
+  status: ImportStatus;
+  reason: string | null;
+  match: ImportCandidate | null;
+  candidates: ImportCandidate[];
+  ownedAlbum: string | null;
+};
+
+export type ImportPreview = {
+  previewId: string;
+  name: string;
+  truncated: boolean;
+  maxEntries: number;
+  entries: ImportEntry[];
+  counts: Record<ImportStatus, number>;
+  total: number;
+};
+
+export type ImportSelection = { index: number; dzId?: number };
+
+export type ImportConfirmRequest = {
+  previewId: string;
+  name?: string;
+  selections: ImportSelection[];
+};
+
+export type ImportConfirmResponse = {
+  playlist: Playlist;
+  job: Job | null;
+  counts: {
+    selected: number;
+    alreadyHave: number;
+    alreadyQueued: number;
+    downloading: number;
+  };
+};

@@ -34,18 +34,22 @@ export function canConfirmSongPreview(
   );
 }
 
-/** Downloads heading: a single-song job is named by its song, an album
- * job (including jobs from before kinds existed) by its album. */
+/** Downloads heading: a single-song job is named by its song, an
+ * import job by its playlist, an album job (including jobs from
+ * before kinds existed) by its album. */
 export function jobHeading(
   job: Pick<Job, "kind" | "title" | "album">,
 ): string {
-  return job.kind === "song" && job.title ? job.title : job.album;
+  return (job.kind === "song" || job.kind === "import") && job.title
+    ? job.title
+    : job.album;
 }
 
 export function jobSubheading(
   job: Pick<Job, "kind" | "artist" | "album" | "year">,
 ): string {
   const year = job.year ? ` · ${job.year}` : "";
+  if (job.kind === "import") return "YouTube playlist import";
   return job.kind === "song"
     ? `${job.artist} · ${job.album}${year}`
     : `${job.artist}${year}`;

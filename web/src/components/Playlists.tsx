@@ -18,6 +18,7 @@ import {
 } from "../playlistLogic";
 import { searchSongs } from "../songsLogic";
 import { Art, seedFromId } from "./Art";
+import { ImportPlaylist } from "./ImportPlaylist";
 import { Icon } from "./Icon";
 import { Empty, Modal, TitleBlock } from "./ui";
 import { field, iconButton, outline, solid } from "../styles";
@@ -221,11 +222,13 @@ export function Playlists({
   player,
   offline,
   notify,
+  goDownloads,
 }: {
   state: PlaylistsState;
   player: Player;
   offline: Offline;
   notify: (message: string) => void;
+  goDownloads: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -236,6 +239,7 @@ export function Playlists({
   const [confirmDownload, setConfirmDownload] = useState(false);
   const [confirmRemoveDownload, setConfirmRemoveDownload] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const playlist =
@@ -289,6 +293,24 @@ export function Playlists({
     }
   }
 
+  if (importing) {
+    return (
+      <ImportPlaylist
+        close={() => setImporting(false)}
+        notify={notify}
+        goDownloads={goDownloads}
+        onImported={(result) => {
+          // Reload so the new playlist (with unfinished songs keeping
+          // their place) is in the list; "View playlist" opens it.
+          void state
+            .reload()
+            .then(() => setSelectedId(result.playlist.id))
+            .catch(() => undefined);
+        }}
+      />
+    );
+  }
+
   if (!playlist) {
     return (
       <>
@@ -306,6 +328,9 @@ export function Playlists({
             }}
           >
             <Icon name="plus" size={17} /> New playlist
+          </button>
+          <button className={outline} onClick={() => setImporting(true)}>
+            <Icon name="download" size={17} /> Import from YouTube
           </button>
           <span className="rounded-md border border-line px-2 py-0.5 text-xs font-bold text-muted">
             {state.playlists.length}{" "}
