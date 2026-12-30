@@ -6,7 +6,7 @@ import { useOffline } from "./hooks/useOffline";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePlayer } from "./hooks/usePlayer";
 import { useReview } from "./hooks/useReview";
-import { AddAlbum } from "./components/AddAlbum";
+import { Add } from "./components/Add";
 import { AllMusic } from "./components/AllMusic";
 import { AlbumPage } from "./components/AlbumPage";
 import { Downloads } from "./components/Downloads";
@@ -19,7 +19,7 @@ import { Review } from "./components/Review";
 import { Empty, Logo } from "./components/ui";
 import { iconButton, outline, solid } from "./styles";
 
-type View = "Library" | "All music" | "Album" | "Downloads" | "Review" | "Offline" | "Add album";
+type View = "Library" | "All music" | "Album" | "Downloads" | "Review" | "Offline" | "Add";
 
 const NAV = [
   { label: "Library", icon: "library" },
@@ -320,12 +320,12 @@ export default function App() {
                   </button>
                   <button
                     onClick={() => {
-                      setView("Add album");
+                      setView("Add");
                       window.scrollTo(0, 0);
                     }}
                     className={solid}
                   >
-                    <Icon name="plus" size={18} /> Add album
+                    <Icon name="plus" size={18} /> Add
                   </button>
                 </>
               ) : reachable ? (
@@ -408,15 +408,15 @@ export default function App() {
                 ? "Downloads need your home PC"
                 : view === "Review"
                   ? "Review needs your home PC"
-                  : view === "Add album"
-                    ? "Adding albums needs your home PC"
+                  : view === "Add"
+                    ? "Adding music needs your home PC"
                     : "Library needs your home PC",
               reachable
                 ? "Sign in to reach your home PC, or listen to music saved on this device."
                 : "Your home PC is unreachable right now. Music saved on this device still plays.",
             )
-          ) : view === "Add album" ? (
-            <AddAlbum
+          ) : view === "Add" ? (
+            <Add
               notify={notify}
               onQueued={() => {
                 void jobs.reload();

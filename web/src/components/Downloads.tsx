@@ -5,6 +5,7 @@ import { Art, seedFromId } from "./Art";
 import { Icon } from "./Icon";
 import { Badge, Empty, TitleBlock } from "./ui";
 import { outline } from "../styles";
+import { jobHeading, jobSubheading } from "../addLogic";
 
 const STATE_LABEL: Record<Job["state"], string> = {
   queued: "Waiting",
@@ -86,7 +87,7 @@ export function Downloads({
         <Empty
           icon="download"
           title="No downloads yet"
-          detail="Albums you request will appear here while your home PC fetches them."
+          detail="Albums and songs you request will appear here while your home PC fetches them."
         />
       ) : (
         <div className="grid gap-3">
@@ -115,16 +116,18 @@ export function Downloads({
                         className="block h-full w-full object-cover"
                       />
                     ) : (
-                      <Art n={seedFromId(job.album)} />
+                      <Art n={seedFromId(jobHeading(job))} />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-bold">{job.album}</span>
+                    <span className="block truncate font-bold">
+                      {jobHeading(job)}
+                    </span>
                     <span className="block truncate text-sm text-muted">
-                      {job.artist}
-                      {job.year ? ` · ${job.year}` : ""}
+                      {jobSubheading(job)}
                     </span>
                   </span>
+                  {job.kind === "song" && <Badge>Song</Badge>}
                   <Badge>
                     {doneWithErrors
                       ? "Done with errors"
@@ -136,7 +139,7 @@ export function Downloads({
                   <div
                     className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10"
                     role="progressbar"
-                    aria-label={`${job.album} download progress`}
+                    aria-label={`${jobHeading(job)} download progress`}
                     aria-valuenow={progress.percent}
                     aria-valuemin={0}
                     aria-valuemax={100}

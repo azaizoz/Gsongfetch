@@ -152,6 +152,26 @@ export const api = {
       { method: "POST", body: JSON.stringify(data) },
       20000,
     ),
+  // Single song (PLAN-V2 Phase 2): search is one bounded Deezer call
+  // server-side; preview/create re-fetch the track + album.
+  songSearch: (data: SongSearchRequest) =>
+    request<SongSearchResponse>(
+      "/api/song-search",
+      { method: "POST", body: JSON.stringify(data) },
+      20000,
+    ),
+  songPreview: (dzId: number) =>
+    request<SongPreview>(
+      "/api/song-preview",
+      { method: "POST", body: JSON.stringify({ dzId }) },
+      25000,
+    ),
+  createSongJob: (dzId: number) =>
+    request<{ job: Job }>(
+      "/api/song-jobs",
+      { method: "POST", body: JSON.stringify({ dzId }) },
+      25000,
+    ),
   retryJob: (id: string) =>
     request<{ job: Job }>(
       `/api/jobs/${encodeURIComponent(id)}/retry`,
@@ -199,6 +219,39 @@ export type Preview = {
   warnings: string[];
 };
 
+export type SongSearchRequest = {
+  artist: string;
+  title: string;
+};
+
+export type SongSearchResult = {
+  dzId: number;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: number | null;
+  duration: number;
+  coverUrl: string | null;
+  /** Already in the library by song key: shown, never re-downloaded. */
+  alreadyOwned: boolean;
+  ownedAlbum: string | null;
+  alreadyQueued: boolean;
+};
+
+export type SongSearchResponse = {
+  results: SongSearchResult[];
+  count: number;
+};
+
+/** Same shape as the album Preview, plus the picked song itself. */
+export type SongPreview = Preview & {
+  kind: "song";
+  dzId: number;
+  title: string;
+  albumArtist: string;
+  duration: number;
+};
+
 export type AlbumRequest = {
   artist: string;
   album: string;
@@ -226,6 +279,10 @@ export type JobTrack = {
 
 export type Job = {
   id: string;
+  /** Absent on jobs saved before single songs existed (= album). */
+  kind?: "album" | "song";
+  /** Song title, only for kind "song". */
+  title?: string;
   artist: string;
   album: string;
   year: string;

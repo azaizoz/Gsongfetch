@@ -1,7 +1,8 @@
 # songfetch web app
 
 Personal web front end for songfetch: login, library, album page and player
-(Phase 1), add album, preview, job queue and Downloads (Phase 2), and
+(Phase 1), add album or single song, preview, job queue and Downloads
+(Phase 2 + PLAN-V2 Phase 2), and
 review of doubtful downloads with keep/delete (Phase 3), and an
 installable PWA with offline saved music (Phase 4). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
@@ -96,7 +97,7 @@ ID gets a short suffix from its path relative to the music folder, so IDs
 never collide. File paths are never taken from user input; stream and cover
 endpoints look IDs up in a fresh scan.
 
-## Phase 2: add album, preview, downloads
+## Phase 2: add album or single song, preview, downloads
 
 Endpoints (all need login; POSTs also need the CSRF token):
 
@@ -106,10 +107,24 @@ Endpoints (all need login; POSTs also need the CSRF token):
 | `POST /api/jobs` | Re-runs the lookup server-side, writes the next batch file(s) in `data/batches/` and queues a download job. `409` if every track is already queued or in the library, `422` if not found. |
 | `GET /api/jobs` | Jobs newest-first with progress from the batch files, `data/get_log.jsonl` and `data/verify.jsonl`. |
 | `POST /api/jobs/<id>/retry` | Rerun a paused or failed job's **same** batch. |
+| `POST /api/song-search` | Deezer track search for `{artist?, title}`; up to 5 matches (cover, artist, album, duration), each flagged `alreadyOwned` (by song key) / `alreadyQueued`. Writes nothing. |
+| `POST /api/song-preview` | Preview one picked song by `{dzId}` only; the track and its real album are re-fetched server-side. Same payload shape as `/api/preview` plus `kind: "song"`, `title`, `albumArtist`, `duration`. Writes nothing. |
+| `POST /api/song-jobs` | Queue one picked song by `{dzId}` as a one-row batch in the exact album-row format (real album name/artist kept in tags and folders), same queue, sound check and Review as albums. `409` if already in the library or already queued, `422` if not found on Deezer. |
 
-Artist/album/year/genre reject `|`, newlines/control characters and a
-leading `#`; year must be four digits. Batch numbers and job IDs are
-server-generated; no path or shell command is built from user input.
+Single-song Deezer calls are bounded (one attempt, 8s timeout, capped
+response, fixed `api.deezer.com` host) and rate-limited to 20 calls per
+minute per IP across search/preview/create (`429`). An already-owned
+song is shown as "Already in your library" and is never downloadable
+again; adding its whole album later fetches only the missing songs
+(already-queued / already-owned checks). Job records carry
+`kind: "album" | "song"` (absent on older jobs = album) and, for songs,
+`title`; Downloads names a song job by its song.
+
+Artist/album/year/genre and song artist/title reject `|`,
+newlines/control characters and a leading `#`; year must be four
+digits. Batch numbers and job IDs are server-generated; no path or
+shell command is built from user input, and song title/artist/album/
+cover are never taken from the client — only the Deezer track ID is.
 
 Queue state lives in `data/web/jobs.json` (written atomically, survives
 restarts; a job left running/busy is requeued on startup because `get.py`
@@ -124,10 +139,12 @@ says so while it waits); `failed` another error; `done`. Retry reruns the
 same batch: `wishlist.py` skips songs any batch already queued, so adding
 the same album again is refused with `409` — retry is the way back.
 
-To test Phase 2: open the site, **Add album**, enter an artist and album,
+To test Phase 2: open the site, **Add**, enter an artist and album,
 **Find album**, check the preview and warnings, **Confirm request**, then
 watch **Downloads** (it polls while a job is active). When it finishes, the
-album appears in the Library.
+album appears in the Library. For a single song: **Add**, switch to
+**Song**, search, pick one of the matches, check the preview, **Confirm
+request**; only that song downloads, under its real album.
 
 ## Phase 3: review doubtful downloads
 
@@ -204,7 +221,7 @@ How offline works:
   offline. Object URLs are revoked when saved items are removed.
 - **Server unreachable:** the app opens from the service-worker cache with
   no login, lands on Offline, shows "Home PC is unreachable", and Library /
-  Downloads / Review / Add album show honest offline states. It rechecks
+  Downloads / Review / Add show honest offline states. It rechecks
   every few seconds and comes back online by itself.
 - **Session expired but server reachable:** you get the login screen for
   server data, and "Listen to saved music" opens the saved library without
