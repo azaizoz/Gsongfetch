@@ -9,6 +9,8 @@ PLAN-V2 Phase 2: single-song Deezer search/preview/job on the same
 queue (server/jobs.py); the client sends only a Deezer track ID.
 PLAN-V2 Phase 3: playlists (song keys, never file copies) and player
 settings, stored in data/web/playlists.json (server/playlists.py).
+PLAN-V2 Phase 4: import a YouTube playlist -- preview (in memory,
+writes nothing) then confirm (server/ytimport.py).
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -34,6 +36,7 @@ from .jobs import (JobError, JobManager, validate_album_input,
 from .library import MIMETYPES, scan_library, scan_songs
 from .playlists import PlaylistError, PlaylistManager
 from .review import ReviewError, ReviewManager
+from .ytimport import ImportError_, ImportManager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = "0.1.0"
@@ -41,6 +44,8 @@ LOGIN_LIMIT = 5          # attempts per minute per IP
 LOGIN_WINDOW = 60.0
 SONG_LIMIT = 20          # single-song Deezer calls per minute per IP
 SONG_WINDOW = 60.0
+IMPORT_LIMIT = 20        # playlist import calls per minute per IP
+IMPORT_WINDOW = 60.0
 
 # Phase 4: fonts are self-hosted, so no Google origins remain. blob: is
 # for saved-music playback/artwork; worker-src/manifest-src pin the PWA
@@ -68,6 +73,9 @@ def _config(overrides=None):
         "LOOKUP_FN": None,
         "DEEZER_FN": None,
         "SONG_LIMIT": SONG_LIMIT,
+        "IMPORT_LIMIT": IMPORT_LIMIT,
+        "YTDLP_FN": None,
+        "YT_IMPORT_MAX": None,
         "JOB_RUNNER": None,
         "START_WORKER": True,
         "POLL_INTERVAL": 2.0,
@@ -101,10 +109,18 @@ def create_app(overrides=None):
     app.extensions["songfetch_review"] = review
     playlists = PlaylistManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"])
     app.extensions["songfetch_playlists"] = playlists
+    yt_import_kwargs = {}
+    if cfg.get("YT_IMPORT_MAX"):
+        yt_import_kwargs["max_entries"] = cfg["YT_IMPORT_MAX"]
+    yt_import = ImportManager(jobs, playlists,
+                              ytdlp_fn=cfg.get("YTDLP_FN"),
+                              **yt_import_kwargs)
+    app.extensions["songfetch_yt_import"] = yt_import
     if cfg.get("START_WORKER", True):
         jobs.start()
     login_attempts = {}  # ip -> [timestamps]
     song_attempts = {}   # ip -> [timestamps] for Deezer song calls
+    import_attempts = {}  # ip -> [timestamps] for playlist imports
 
     # -- helpers ---------------------------------------------------------
     def error(message, status):
@@ -484,6 +500,53 @@ def create_app(overrides=None):
             return denied
         return playlist_call(lambda: playlists.update_settings(
             request.get_json(silent=True)))
+
+    # -- PLAN-V2 Phase 4: import a YouTube playlist ------------------
+    def import_rate_limited():
+        now = time.monotonic()
+        ip = request.remote_addr or "unknown"
+        attempts = [t for t in import_attempts.get(ip, [])
+                    if now - t < IMPORT_WINDOW]
+        if len(attempts) >= cfg.get("IMPORT_LIMIT", IMPORT_LIMIT):
+            import_attempts[ip] = attempts
+            return error("too many imports, wait a minute", 429)
+        attempts.append(now)
+        import_attempts[ip] = attempts
+        return None
+
+    @app.post("/api/import/preview")
+    def import_preview():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        limited = import_rate_limited()
+        if limited:
+            return limited
+        try:
+            return jsonify(yt_import.preview(
+                request.get_json(silent=True)))
+        except ImportError_ as exc:
+            return error(exc.message, exc.status)
+        except Exception:
+            return error("The playlist could not be read. "
+                         "Try again.", 502)
+
+    @app.post("/api/import/confirm")
+    def import_confirm():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        limited = import_rate_limited()
+        if limited:
+            return limited
+        try:
+            return jsonify(yt_import.confirm(
+                request.get_json(silent=True))), 201
+        except ImportError_ as exc:
+            return error(exc.message, exc.status)
+        except Exception:
+            return error("The import could not be finished. "
+                         "Try again.", 502)
 
     @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(_rest):

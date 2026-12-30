@@ -1,5 +1,10 @@
 """Phase 2: album preview, download job queue and progress.
 
+PLAN-V2 Phase 4 adds a grouped import job: the missing songs of a
+YouTube playlist become batch rows in exactly the album row format
+(chunked at the usual batch size) under one job, so the same queue,
+pacing, sound check and Review apply. See server/ytimport.py.
+
 PLAN-V2 Phase 2 adds single-song search/preview/jobs on the same queue:
 a picked Deezer track becomes a one-row batch in exactly the album row
 format, so run.sh/get.py (matching, sound check, Review, added.jsonl)
@@ -440,6 +445,87 @@ class JobManager:
                     found.append(name[:-6])
                     break
         return found
+
+    # -- PLAN-V2 Phase 4 helpers (server/ytimport.py) ----------------
+    def library_songs(self):
+        return self._library_songs()
+
+    def queued_batches_for(self, dz, artist, title, duration):
+        return self._queued_batches_for(dz, artist, title, duration)
+
+    def fetch_song_row(self, dz_id):
+        return self._fetch_song_row(dz_id)
+
+    def search_candidates(self, artist, title):
+        """Raw validated Deezer candidates for one song (Phase 2
+        search, unshaped): [{dz, title, artist, album, album_id,
+        duration, cover_url, tn, disc}]. Writes nothing."""
+        query = ((artist or "") + " " + (title or "")).strip()
+        data = self._deezer("search?limit=%d&q=%s" % (
+            SONG_SEARCH_FETCH, urllib.parse.quote(query)))
+        rows = data.get("data") if isinstance(data, dict) else None
+        if rows is None and data:
+            raise JobError(502, "Deezer lookup failed, try again")
+        results, seen = [], set()
+        for raw in rows or []:
+            candidate = _song_candidate(raw)
+            if candidate is None or candidate["dz"] in seen:
+                continue
+            seen.add(candidate["dz"])
+            results.append(candidate)
+        return results
+
+    def create_import_job(self, rows, playlist_name):
+        """One grouped job for a YouTube playlist's missing songs.
+
+        Rows are batch rows in the album format (from
+        fetch_song_row), already deduped by the caller; owned/queued
+        songs are re-checked under the lock and dropped, so a song is
+        never downloaded or queued twice. Returns the job view, or
+        None when nothing is left to download."""
+        wishlist = _wishlist()
+        with self._lock:
+            songs = self._library_songs()
+            kept = []
+            for row in rows:
+                if songkeys.find_owned(
+                        songs, dz=row["dz"], artist=row["artist"],
+                        title=row["title"], duration=row["dur"]) is not None:
+                    continue
+                if self._queued_batches_for(
+                        row["dz"], row["artist"], row["title"],
+                        row["dur"]):
+                    continue
+                kept.append(row)
+            if not kept:
+                return None
+            batches = wishlist.write_batches(
+                kept, batches_dir=self.batches_dir)
+            job = {
+                "id": "job_" + secrets.token_hex(6),
+                "kind": "import",
+                "title": playlist_name,
+                "artist": "YouTube playlist",
+                "album": playlist_name,
+                "year": "",
+                "genre": "",
+                "coverUrl": next(
+                    (r["cover_url"] for r in kept if r.get("cover_url")),
+                    None),
+                "matchedArtist": None,
+                "matchedAlbum": playlist_name,
+                "batches": batches,
+                "state": "queued",
+                "createdAt": _now(),
+                "startedAt": None,
+                "finishedAt": None,
+                "error": None,
+                "retryCount": 0,
+            }
+            self._jobs.append(job)
+            self._save()
+        self._wake.set()
+        return self.job_view(job)
 
     def search_songs(self, request):
         """Up to 5 Deezer matches for {artist, title}, each flagged

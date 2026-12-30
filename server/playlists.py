@@ -289,6 +289,40 @@ class PlaylistManager:
             self._save(data)
         return {"playlist": self._resolve(playlist, {})}
 
+    def create_with_entries(self, name, entries):
+        """Create a playlist with entries in one atomic write
+        (PLAN-V2 Phase 4 import). A name that already exists gets a
+        " (2)", " (3)", ... suffix instead of failing; the playlist
+        stays renameable afterwards."""
+        name = validate_name(name)
+        entries = [validate_entry(entry) for entry in entries]
+        if len(entries) > MAX_ENTRIES:
+            raise PlaylistError(
+                "playlist is full (max %d songs)" % MAX_ENTRIES)
+        with self._lock:
+            data = self._load()
+            if len(data["playlists"]) >= MAX_PLAYLISTS:
+                raise PlaylistError(
+                    "too many playlists (max %d)" % MAX_PLAYLISTS)
+            taken = {p["name"].casefold() for p in data["playlists"]}
+            unique = name
+            suffix = 2
+            while unique.casefold() in taken:
+                tail = " (%d)" % suffix
+                unique = name[:MAX_NAME - len(tail)].rstrip() + tail
+                suffix += 1
+            playlist = {
+                "id": "pl_" + secrets.token_hex(6),
+                "name": unique,
+                "entries": entries,
+                "createdAt": _now(),
+                "updatedAt": _now(),
+            }
+            data["playlists"].append(playlist)
+            self._save(data)
+        return {"playlist": self._resolve(
+            playlist, self._songs_by_key())}
+
     def rename(self, playlist_id, body):
         name = validate_name((body or {}).get("name")
                              if isinstance(body, dict) else None)
