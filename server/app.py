@@ -7,6 +7,8 @@ Phase 4: PWA shell (manifest, service worker, self-hosted fonts) and
 offline saved music in the browser (IndexedDB); no new API endpoints.
 PLAN-V2 Phase 2: single-song Deezer search/preview/job on the same
 queue (server/jobs.py); the client sends only a Deezer track ID.
+PLAN-V2 Phase 3: playlists (song keys, never file copies) and player
+settings, stored in data/web/playlists.json (server/playlists.py).
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -30,6 +32,7 @@ from werkzeug.security import check_password_hash
 from .jobs import (JobError, JobManager, validate_album_input,
                    validate_song_id_input, validate_song_search_input)
 from .library import MIMETYPES, scan_library, scan_songs
+from .playlists import PlaylistError, PlaylistManager
 from .review import ReviewError, ReviewManager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -96,6 +99,8 @@ def create_app(overrides=None):
     app.extensions["songfetch_jobs"] = jobs
     review = ReviewManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"])
     app.extensions["songfetch_review"] = review
+    playlists = PlaylistManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"])
+    app.extensions["songfetch_playlists"] = playlists
     if cfg.get("START_WORKER", True):
         jobs.start()
     login_attempts = {}  # ip -> [timestamps]
@@ -403,6 +408,82 @@ def create_app(overrides=None):
             return jsonify(review.decide(item_id, body.get("action")))
         except ReviewError as exc:
             return error(exc.message, exc.status)
+
+    # -- PLAN-V2 Phase 3: playlists + player settings ------------------
+    def playlist_call(fn, status=200):
+        try:
+            return jsonify(fn()), status
+        except PlaylistError as exc:
+            return error(exc.message, exc.status)
+
+    @app.get("/api/playlists")
+    def list_playlists():
+        denied = require_auth()
+        if denied:
+            return denied
+        return playlist_call(playlists.list_playlists)
+
+    @app.post("/api/playlists")
+    def create_playlist():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(
+            lambda: playlists.create(request.get_json(silent=True)), 201)
+
+    @app.patch("/api/playlists/<playlist_id>")
+    def rename_playlist(playlist_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(lambda: playlists.rename(
+            playlist_id, request.get_json(silent=True)))
+
+    @app.delete("/api/playlists/<playlist_id>")
+    def delete_playlist(playlist_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(lambda: playlists.delete(playlist_id))
+
+    @app.post("/api/playlists/<playlist_id>/entries")
+    def add_playlist_entries(playlist_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(lambda: playlists.add_entries(
+            playlist_id, request.get_json(silent=True)), 201)
+
+    @app.delete("/api/playlists/<playlist_id>/entries/<int:index>")
+    def remove_playlist_entry(playlist_id, index):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(
+            lambda: playlists.remove_entry(playlist_id, index))
+
+    @app.post("/api/playlists/<playlist_id>/move")
+    def move_playlist_entry(playlist_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(lambda: playlists.move_entry(
+            playlist_id, request.get_json(silent=True)))
+
+    @app.get("/api/player-settings")
+    def player_settings():
+        denied = require_auth()
+        if denied:
+            return denied
+        return playlist_call(playlists.get_settings)
+
+    @app.patch("/api/player-settings")
+    def update_player_settings():
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        return playlist_call(lambda: playlists.update_settings(
+            request.get_json(silent=True)))
 
     @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(_rest):
