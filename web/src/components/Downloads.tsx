@@ -5,7 +5,13 @@ import { Art, seedFromId } from "./Art";
 import { Icon } from "./Icon";
 import { Badge, Empty, TitleBlock } from "./ui";
 import { outline } from "../styles";
-import { jobHeading, jobSubheading } from "../addLogic";
+import {
+  canCancelJob,
+  canPauseJob,
+  canResumeJob,
+  jobHeading,
+  jobSubheading,
+} from "../addLogic";
 
 const STATE_LABEL: Record<Job["state"], string> = {
   queued: "Waiting",
@@ -14,6 +20,8 @@ const STATE_LABEL: Record<Job["state"], string> = {
   paused: "Paused",
   failed: "Failed",
   done: "Done",
+  held: "Held",
+  cancelled: "Cancelled",
 };
 
 const TRACK_LABEL: Record<string, string> = {
@@ -42,6 +50,39 @@ export function Downloads({
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [controlling, setControlling] = useState<string | null>(null);
+
+  async function control(
+    job: Job,
+    action: "pause" | "resume" | "cancel",
+  ) {
+    setControlling(job.id);
+    try {
+      if (action === "pause") await api.pauseJob(job.id);
+      else if (action === "resume") await api.resumeJob(job.id);
+      else await api.cancelJob(job.id);
+      notify(
+        action === "pause"
+          ? job.state === "running"
+            ? "Pausing after the current batch finishes."
+            : "Artist request held. Resume it here when ready."
+          : action === "resume"
+            ? "Artist request resumed."
+            : job.state === "running"
+              ? "Cancelling after the current batch finishes."
+              : "Artist request cancelled. Downloaded songs stay.",
+      );
+      reload();
+    } catch (err) {
+      notify(
+        err instanceof ApiError
+          ? err.message
+          : "That did not work. Try again in a moment.",
+      );
+    } finally {
+      setControlling(null);
+    }
+  }
 
   async function retry(job: Job) {
     setRetrying(job.id);
@@ -129,6 +170,7 @@ export function Downloads({
                   </span>
                   {job.kind === "song" && <Badge>Song</Badge>}
                   {job.kind === "import" && <Badge>Import</Badge>}
+                  {job.kind === "artist" && <Badge>Artist</Badge>}
                   <Badge>
                     {doneWithErrors
                       ? "Done with errors"
@@ -176,6 +218,59 @@ export function Downloads({
                     <Icon name="alert" size={17} /> Download failed. Press
                     Retry to run the same batch again.
                   </p>
+                )}
+                {job.kind === "artist" &&
+                  job.batchCount !== undefined &&
+                  job.batchCount > 1 && (
+                    <p className="mt-1 text-sm text-muted">
+                      Batch {Math.min((job.completedBatches ?? 0) + (job.state === "done" ? 0 : 1), job.batchCount)} of{" "}
+                      {job.batchCount} · {job.chunkSize ?? 25} songs per
+                      batch
+                      {job.releaseCount
+                        ? ` · ${job.releaseCount} releases`
+                        : ""}
+                    </p>
+                  )}
+                {(canPauseJob(job) || canResumeJob(job) ||
+                  canCancelJob(job)) && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {canPauseJob(job) && (
+                      <button
+                        onClick={() => control(job, "pause")}
+                        disabled={controlling === job.id ||
+                          job.pauseRequested}
+                        className={outline}
+                      >
+                        <Icon name="pause" size={17} />
+                        {job.pauseRequested
+                          ? "Pausing…"
+                          : "Pause"}
+                      </button>
+                    )}
+                    {canResumeJob(job) && (
+                      <button
+                        onClick={() => control(job, "resume")}
+                        disabled={controlling === job.id}
+                        className={outline}
+                      >
+                        <Icon name="play" size={17} />
+                        Resume
+                      </button>
+                    )}
+                    {canCancelJob(job) && (
+                      <button
+                        onClick={() => control(job, "cancel")}
+                        disabled={controlling === job.id ||
+                          job.cancelRequested}
+                        className={outline}
+                      >
+                        <Icon name="close" size={17} />
+                        {job.cancelRequested
+                          ? "Cancelling…"
+                          : "Cancel remaining"}
+                      </button>
+                    )}
+                  </div>
                 )}
                 {canRetry && (
                   <button

@@ -40,7 +40,8 @@ export function canConfirmSongPreview(
 export function jobHeading(
   job: Pick<Job, "kind" | "title" | "album">,
 ): string {
-  return (job.kind === "song" || job.kind === "import") && job.title
+  return (job.kind === "song" || job.kind === "import" ||
+    job.kind === "artist") && job.title
     ? job.title
     : job.album;
 }
@@ -50,7 +51,28 @@ export function jobSubheading(
 ): string {
   const year = job.year ? ` · ${job.year}` : "";
   if (job.kind === "import") return "YouTube playlist import";
+  if (job.kind === "artist") return "All songs by this artist";
   return job.kind === "song"
     ? `${job.artist} · ${job.album}${year}`
     : `${job.artist}${year}`;
+}
+
+/** Artist job controls (PLAN-V2 Phase 5). Pause/cancel only ever
+ * land between batches; a held job resumes, a cancelled one is
+ * final. Other job kinds keep their existing controls only. */
+export function canPauseJob(job: Pick<Job, "kind" | "state">): boolean {
+  return job.kind === "artist" &&
+    (job.state === "queued" || job.state === "running" ||
+     job.state === "busy");
+}
+
+export function canResumeJob(job: Pick<Job, "kind" | "state">): boolean {
+  return job.kind === "artist" && job.state === "held";
+}
+
+export function canCancelJob(job: Pick<Job, "kind" | "state">): boolean {
+  return job.kind === "artist" &&
+    (job.state === "queued" || job.state === "running" ||
+     job.state === "busy" || job.state === "held" ||
+     job.state === "paused" || job.state === "failed");
 }

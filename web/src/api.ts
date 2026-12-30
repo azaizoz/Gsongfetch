@@ -227,6 +227,47 @@ export const api = {
       { method: "POST", body: JSON.stringify({}) },
       8000,
     ),
+  // Artist job control (PLAN-V2 Phase 5): pause/cancel land between
+  // batches; resume continues a held request.
+  pauseJob: (id: string) =>
+    request<{ job: Job }>(
+      `/api/jobs/${encodeURIComponent(id)}/pause`,
+      { method: "POST", body: JSON.stringify({}) },
+      8000,
+    ),
+  resumeJob: (id: string) =>
+    request<{ job: Job }>(
+      `/api/jobs/${encodeURIComponent(id)}/resume`,
+      { method: "POST", body: JSON.stringify({}) },
+      8000,
+    ),
+  cancelJob: (id: string) =>
+    request<{ job: Job }>(
+      `/api/jobs/${encodeURIComponent(id)}/cancel`,
+      { method: "POST", body: JSON.stringify({}) },
+      8000,
+    ),
+  // All songs of an artist (PLAN-V2 Phase 5): search is one bounded
+  // Deezer call; preview reads the whole discography server-side and
+  // confirm re-reads it, so both get long but bounded timeouts.
+  artistSearch: (query: string) =>
+    request<ArtistSearchResponse>(
+      "/api/artist-search",
+      { method: "POST", body: JSON.stringify({ query }) },
+      20000,
+    ),
+  artistPreview: (dzId: number) =>
+    request<ArtistPreview>(
+      "/api/artist-preview",
+      { method: "POST", body: JSON.stringify({ dzId }) },
+      180000,
+    ),
+  createArtistJob: (dzId: number, releaseIds: number[]) =>
+    request<ArtistJobResponse>(
+      "/api/artist-jobs",
+      { method: "POST", body: JSON.stringify({ dzId, releaseIds }) },
+      180000,
+    ),
   review: () => request<ReviewResponse>("/api/review", {}, 8000),
   reviewAction: (id: string, action: "keep" | "delete") =>
     request<{ ok: boolean; id: string; action: string }>(
@@ -374,7 +415,11 @@ export type JobState =
   | "busy"
   | "paused"
   | "failed"
-  | "done";
+  | "done"
+  /** Artist job held by the user between batches (Phase 5). */
+  | "held"
+  /** Artist job cancelled by the user; downloaded songs stay. */
+  | "cancelled";
 
 export type JobTrack = {
   id: string;
@@ -389,7 +434,7 @@ export type JobTrack = {
 export type Job = {
   id: string;
   /** Absent on jobs saved before single songs existed (= album). */
-  kind?: "album" | "song" | "import";
+  kind?: "album" | "song" | "import" | "artist";
   /** Song title, only for kind "song". */
   title?: string;
   artist: string;
@@ -410,6 +455,17 @@ export type Job = {
   error: string | null;
   retryCount: number;
   note: string | null;
+  /** Artist jobs only (Phase 5). */
+  artistId?: number;
+  releaseCount?: number;
+  totalSongs?: number;
+  estimatedSizeMb?: number;
+  chunkSize?: number;
+  nextBatch?: number;
+  batchCount?: number;
+  completedBatches?: number;
+  pauseRequested?: boolean;
+  cancelRequested?: boolean;
   progress: {
     total: number;
     ok: number;
@@ -506,5 +562,86 @@ export type ImportConfirmResponse = {
     alreadyHave: number;
     alreadyQueued: number;
     downloading: number;
+  };
+};
+
+/** All songs of an artist (PLAN-V2 Phase 5). */
+export type ArtistSearchResult = {
+  dzId: number;
+  name: string;
+  pictureUrl: string | null;
+  albumCount: number;
+  fanCount: number;
+};
+
+export type ArtistSearchResponse = {
+  results: ArtistSearchResult[];
+  count: number;
+};
+
+export type ArtistTrackStatus = "new" | "owned" | "queued";
+
+export type ArtistTrack = {
+  dzId: number;
+  title: string;
+  artist: string;
+  duration: number;
+  track: number;
+  disc: number;
+  status: ArtistTrackStatus;
+  /** Dedupe key: the same song across editions shares one key. */
+  key: string;
+};
+
+export type ArtistRelease = {
+  dzId: number;
+  title: string;
+  kind: "album" | "ep" | "single" | "compilation" | "live" | "other";
+  defaultSelected: boolean;
+  year: string;
+  releaseDate: string;
+  coverUrl: string | null;
+  trackCount: number;
+  uniqueCount: number;
+  alreadyHave: number;
+  alreadyQueued: number;
+  newCount: number;
+  estimatedSizeMb: number;
+  unavailable: boolean;
+  tracks: ArtistTrack[];
+};
+
+export type ArtistPreview = {
+  artist: {
+    dzId: number;
+    name: string;
+    pictureUrl: string | null;
+    albumCount: number;
+  };
+  releases: ArtistRelease[];
+  releaseCount: number;
+  truncated: boolean;
+  freeDiskBytes: number;
+  freeDiskMb: number;
+  defaultTotals: {
+    songs: number;
+    alreadyHave: number;
+    alreadyQueued: number;
+    duplicates: number;
+    estimatedBytes: number;
+    estimatedSizeMb: number;
+  };
+  fitsDisk: boolean;
+  warnings: string[];
+};
+
+export type ArtistJobResponse = {
+  job: Job;
+  counts: {
+    selectedReleases: number;
+    downloading: number;
+    alreadyHave: number;
+    alreadyQueued: number;
+    duplicatesSkipped: number;
   };
 };

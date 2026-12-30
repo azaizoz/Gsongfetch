@@ -10,6 +10,7 @@ import {
 import { Art, seedFromId } from "./Art";
 import { Icon } from "./Icon";
 import { Badge, Empty, TitleBlock } from "./ui";
+import { ArtistAdd } from "./ArtistAdd";
 import { field, solid } from "../styles";
 
 const FIELDS = [
@@ -21,7 +22,7 @@ const FIELDS = [
 
 type FormState = { artist: string; album: string; year: string; genre: string };
 type SongFormState = { artist: string; title: string };
-type Mode = "album" | "song";
+type Mode = "album" | "song" | "artist";
 
 export function Add({
   notify,
@@ -169,12 +170,13 @@ export function Add({
     <div
       className="mb-4 inline-flex rounded-xl border border-line bg-panel p-1"
       role="group"
-      aria-label="Add an album or a single song"
+      aria-label="Add an album, a single song, or all songs by an artist"
     >
       {(
         [
           ["album", "Album"],
           ["song", "Song"],
+          ["artist", "Artist"],
         ] as const
       ).map(([value, label]) => (
         <button
@@ -194,12 +196,25 @@ export function Add({
     </div>
   );
 
+  if (mode === "artist") {
+    return (
+      <>
+        <TitleBlock
+          title="Add"
+          sub="Find an album, a single song, or all songs by an artist and send a download request to your home PC."
+        />
+        {toggle}
+        <ArtistAdd notify={notify} onQueued={onQueued} />
+      </>
+    );
+  }
+
   if (mode === "song") {
     return (
       <>
         <TitleBlock
           title="Add"
-          sub="Find an album or a single song and send a download request to your home PC."
+          sub="Find an album, a single song, or all songs by an artist and send a download request to your home PC."
         />
         {toggle}
         <div className="grid gap-4 lg:grid-cols-2">
@@ -422,7 +437,7 @@ export function Add({
     <>
       <TitleBlock
         title="Add"
-        sub="Find an album or a single song and send a download request to your home PC."
+        sub="Find an album, a single song, or all songs by an artist and send a download request to your home PC."
       />
       {toggle}
       <div className="grid gap-4 lg:grid-cols-2">
