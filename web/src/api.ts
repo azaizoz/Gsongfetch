@@ -335,6 +335,16 @@ export const api = {
       { method: "POST", body: JSON.stringify(data) },
       120000,
     ),
+  // Discover (PLAN-V2 Phase 6): cached loads are fast; a refresh
+  // searches YouTube per library artist server-side, so it gets a
+  // long but bounded timeout. Failure is an honest empty response,
+  // never a broken app.
+  discover: (refresh = false) =>
+    request<DiscoverResponse>(
+      refresh ? "/api/discover?refresh=1" : "/api/discover",
+      {},
+      90000,
+    ),
 };
 
 export const formatTime = (seconds: number) => {
@@ -633,6 +643,33 @@ export type ArtistPreview = {
   };
   fitsDisk: boolean;
   warnings: string[];
+};
+
+/** Discover suggestions (PLAN-V2 Phase 6): public YouTube playlists
+ * for library artists. Picking one opens the Phase 4 import preview;
+ * nothing downloads by itself. */
+export type DiscoverSuggestion = {
+  artist: string;
+  title: string;
+  playlistId: string;
+  url: string;
+  count: number | null;
+  uploader: string | null;
+};
+
+export type DiscoverGroup = {
+  artist: string;
+  suggestions: DiscoverSuggestion[];
+};
+
+export type DiscoverResponse = {
+  available: boolean;
+  stale: boolean;
+  reason: "no_artists" | "unavailable" | null;
+  fetchedAt: string | null;
+  artists: string[];
+  groups: DiscoverGroup[];
+  total: number;
 };
 
 export type ArtistJobResponse = {

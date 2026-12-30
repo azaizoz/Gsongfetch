@@ -223,12 +223,18 @@ export function Playlists({
   offline,
   notify,
   goDownloads,
+  discoverImport,
+  onImportBack,
 }: {
   state: PlaylistsState;
   player: Player;
   offline: Offline;
   notify: (message: string) => void;
   goDownloads: () => void;
+  /** A Discover suggestion to open in the import preview (Phase 6). */
+  discoverImport?: { url: string; nonce: number } | null;
+  /** Back from a Discover-opened import returns to Discover. */
+  onImportBack?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -240,6 +246,20 @@ export function Playlists({
   const [confirmRemoveDownload, setConfirmRemoveDownload] = useState(false);
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importRequest, setImportRequest] = useState<{
+    url: string;
+    nonce: number;
+  } | null>(null);
+  // A Discover pick lands here: open the Phase 4 import preview with
+  // that playlist link prefilled (nonce makes repeat picks reopen).
+  const discoverNonce = discoverImport?.nonce;
+  useEffect(() => {
+    if (discoverImport && discoverNonce !== undefined) {
+      setImportRequest(discoverImport);
+      setImporting(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discoverNonce]);
   const [busy, setBusy] = useState(false);
 
   const playlist =
@@ -296,7 +316,22 @@ export function Playlists({
   if (importing) {
     return (
       <ImportPlaylist
-        close={() => setImporting(false)}
+        key={importRequest?.nonce ?? "manual"}
+        initialUrl={importRequest?.url ?? ""}
+        autoPreview={importRequest !== null}
+        close={() => {
+          setImporting(false);
+          setImportRequest(null);
+        }}
+        onBack={
+          importRequest
+            ? () => {
+                setImporting(false);
+                setImportRequest(null);
+                onImportBack?.();
+              }
+            : undefined
+        }
         notify={notify}
         goDownloads={goDownloads}
         onImported={(result) => {
@@ -329,7 +364,13 @@ export function Playlists({
           >
             <Icon name="plus" size={17} /> New playlist
           </button>
-          <button className={outline} onClick={() => setImporting(true)}>
+          <button
+            className={outline}
+            onClick={() => {
+              setImportRequest(null);
+              setImporting(true);
+            }}
+          >
             <Icon name="download" size={17} /> Import from YouTube
           </button>
           <span className="rounded-md border border-line px-2 py-0.5 text-xs font-bold text-muted">

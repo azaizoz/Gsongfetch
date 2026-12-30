@@ -6,7 +6,9 @@ Personal web front end for songfetch: login, library, album page and player
 review of doubtful downloads with keep/delete (Phase 3), and an
 installable PWA with offline saved music (Phase 4), and playlists with
 player settings (PLAN-V2 Phase 3), and YouTube playlist import
-(PLAN-V2 Phase 4). Flask serves the API and the built React frontend from one port,
+(PLAN-V2 Phase 4), and all songs of an artist (PLAN-V2 Phase 5), and
+Discover: public YouTube playlists for library artists, no account,
+cached in `data/web/discover.json` for 24h (PLAN-V2 Phase 6). Flask serves the API and the built React frontend from one port,
 bound to `127.0.0.1` only. Tailscale Serve provides HTTPS on your tailnet.
 Never expose it to the public internet, and never use Tailscale Funnel.
 

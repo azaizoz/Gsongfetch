@@ -24,7 +24,7 @@
  *   too, so Range playback is untouched; offline playback uses
  *   IndexedDB blobs instead.
  */
-const CACHE_VERSION = "v8";
+const CACHE_VERSION = "v9";
 const SHELL_CACHE = `songfetch-shell-${CACHE_VERSION}`;
 
 const PRECACHE = [

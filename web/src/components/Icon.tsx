@@ -33,6 +33,7 @@ const glyphs = {
   sort: "M4 6h16M7 12h10m-7 6h4",
   playlist: "M9 6h12M9 12h12M9 18h7M4 5v14l5-3.5Z",
   edit: "M4 20h4L19.5 8.5a2.12 2.12 0 0 0-3-3L5 17v3Z",
+  compass: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5Z",
   repeatOne: "m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3M12 9v6",
 };
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, formatTime } from "../api";
 import type {
   ImportCandidate,
@@ -80,16 +80,25 @@ function CandidateLine({ candidate }: { candidate: ImportCandidate }) {
  * songs. Doubtful songs start unticked. */
 export function ImportPlaylist({
   close,
+  onBack,
+  initialUrl = "",
+  autoPreview = false,
   notify,
   onImported,
   goDownloads,
 }: {
   close: () => void;
+  /** Back button target when it differs from close (Discover). */
+  onBack?: () => void;
+  /** Prefilled playlist link (a Discover suggestion). */
+  initialUrl?: string;
+  /** Load the preview for initialUrl immediately on mount. */
+  autoPreview?: boolean;
   notify: (message: string) => void;
   onImported: (result: ImportConfirmResponse) => void;
   goDownloads: () => void;
 }) {
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(initialUrl);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [name, setName] = useState("");
   const [choices, setChoices] = useState<Map<number, ImportChoice>>(
@@ -107,13 +116,14 @@ export function ImportPlaylist({
     [preview, choices],
   );
 
-  async function loadPreview() {
-    if (busy || !url.trim()) return;
+  async function loadPreview(target?: string) {
+    const link = (target ?? url).trim();
+    if (busy || !link) return;
     setBusy("preview");
     setError(null);
     setDone(null);
     try {
-      const data = await api.importPreview(url.trim());
+      const data = await api.importPreview(link);
       setPreview(data);
       setName(data.name);
       setChoices(defaultChoices(data.entries));
@@ -129,6 +139,18 @@ export function ImportPlaylist({
       setBusy(null);
     }
   }
+
+  // A Discover suggestion opens this same preview flow prefilled:
+  // load its preview once, exactly as if the link was pasted and
+  // Preview pressed. Nothing downloads until confirm.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoPreview && initialUrl && !autoStarted.current) {
+      autoStarted.current = true;
+      void loadPreview(initialUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function setChoice(index: number, patch: Partial<ImportChoice>) {
     setChoices((current) => {
@@ -228,10 +250,11 @@ export function ImportPlaylist({
   return (
     <>
       <button
-        onClick={close}
+        onClick={onBack ?? close}
         className="mb-4 inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-bold text-muted hover:text-ink"
       >
-        <Icon name="back" size={17} /> Back to playlists
+        <Icon name="back" size={17} />{" "}
+        {onBack ? "Back to Discover" : "Back to playlists"}
       </button>
       <TitleBlock
         title="Import from YouTube"

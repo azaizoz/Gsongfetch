@@ -11,6 +11,7 @@ import { useReview } from "./hooks/useReview";
 import { Add } from "./components/Add";
 import { AllMusic } from "./components/AllMusic";
 import { AlbumPage } from "./components/AlbumPage";
+import { Discover } from "./components/Discover";
 import { Downloads } from "./components/Downloads";
 import { Icon } from "./components/Icon";
 import { Library } from "./components/Library";
@@ -22,12 +23,13 @@ import { Review } from "./components/Review";
 import { Empty, Logo } from "./components/ui";
 import { iconButton, outline, solid } from "./styles";
 
-type View = "Library" | "All music" | "Playlists" | "Album" | "Downloads" | "Review" | "Offline" | "Add";
+type View = "Library" | "All music" | "Playlists" | "Discover" | "Album" | "Downloads" | "Review" | "Offline" | "Add";
 
 const NAV = [
   { label: "Library", icon: "library" },
   { label: "All music", icon: "music" },
   { label: "Playlists", icon: "playlist" },
+  { label: "Discover", icon: "compass" },
   { label: "Downloads", icon: "download" },
   { label: "Review", icon: "review" },
   { label: "Offline", icon: "device" },
@@ -68,6 +70,12 @@ export default function App() {
     playlistsState.settings,
     playlistsState.updateSettings,
   );
+  // A Discover suggestion opens the Phase 4 import preview inside
+  // Playlists, prefilled with that playlist link (nonce reopens).
+  const [discoverImport, setDiscoverImport] = useState<{
+    url: string;
+    nonce: number;
+  } | null>(null);
   const [addToPlaylistRequest, setAddToPlaylistRequest] = useState<{
     entries: PlaylistEntryInput[];
     label: string;
@@ -496,7 +504,9 @@ export default function App() {
                     ? "Adding music needs your home PC"
                     : view === "Playlists"
                       ? "Playlists need your home PC"
-                      : "Library needs your home PC",
+                      : view === "Discover"
+                        ? "Discover needs your home PC"
+                        : "Library needs your home PC",
               reachable
                 ? "Sign in to reach your home PC, or listen to music saved on this device."
                 : "Your home PC is unreachable right now. Music saved on this device still plays.",
@@ -542,12 +552,26 @@ export default function App() {
               notify={notify}
               addToPlaylist={addToPlaylist}
             />
+          ) : view === "Discover" ? (
+            <Discover
+              onPick={(url) => {
+                setDiscoverImport({ url, nonce: Date.now() });
+                setView("Playlists");
+                window.scrollTo(0, 0);
+              }}
+            />
           ) : view === "Playlists" ? (
             <Playlists
               state={playlistsState}
               player={player}
               offline={offline}
               notify={notify}
+              discoverImport={discoverImport}
+              onImportBack={() => {
+                setDiscoverImport(null);
+                setView("Discover");
+                window.scrollTo(0, 0);
+              }}
               goDownloads={() => {
                 void jobs.reload();
                 setView("Downloads");
@@ -607,7 +631,9 @@ export default function App() {
               className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-sm font-semibold ${active ? "text-lime" : "text-muted"}`}
             >
               <Icon name={item.icon} size={20} />
-              <span className="text-[11px] leading-tight">{item.label}</span>
+              <span className="max-w-full truncate text-[11px] leading-tight">
+                {item.label}
+              </span>
               {item.label === "Downloads" && jobs.activeJobs > 0 && (
                 <span className="absolute right-[calc(50%-26px)] top-1.5 rounded-md bg-white/9 px-1.5 py-0.5 text-xs text-ink">
                   {jobs.activeJobs}

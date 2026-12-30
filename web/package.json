@@ -20,7 +20,7 @@
     "dev": "vite",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/offline.test.mjs tests/timeout.test.mjs tests/songs.test.mjs tests/add.test.mjs tests/playlists.test.mjs tests/import.test.mjs tests/artist.test.mjs"
+    "test": "node --test tests/offline.test.mjs tests/timeout.test.mjs tests/songs.test.mjs tests/add.test.mjs tests/playlists.test.mjs tests/import.test.mjs tests/artist.test.mjs tests/discover.test.mjs"
   },
   "type": "module",
   "version": "0.1.0"
