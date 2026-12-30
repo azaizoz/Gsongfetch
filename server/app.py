@@ -26,7 +26,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory, sessi
 from werkzeug.security import check_password_hash
 
 from .jobs import JobError, JobManager, validate_album_input
-from .library import MIMETYPES, scan_library
+from .library import MIMETYPES, scan_library, scan_songs
 from .review import ReviewError, ReviewManager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -194,8 +194,19 @@ def create_app(overrides=None):
         denied = require_auth()
         if denied:
             return denied
-        albums, featured, _index = scan_library(cfg["MUSIC_DIR"])
+        albums, featured, _index = scan_library(cfg["MUSIC_DIR"],
+                                                cfg["DATA_DIR"])
         return jsonify(albums=albums, featuredAlbumId=featured)
+
+    @app.get("/api/songs")
+    def songs():
+        denied = require_auth()
+        if denied:
+            return denied
+        found = scan_songs(cfg["MUSIC_DIR"], cfg["DATA_DIR"])
+        public = [{k: v for k, v in song.items()
+                   if not k.startswith("_")} for song in found]
+        return jsonify(songs=public, count=len(public))
 
     @app.get("/api/stream/<track_id>")
     def stream(track_id):

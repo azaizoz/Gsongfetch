@@ -22,6 +22,8 @@ import os
 import re
 from datetime import datetime, timezone
 
+from . import songkeys
+
 AUDIO_EXTS = {".m4a", ".mp3", ".flac", ".ogg", ".opus", ".aac", ".wav"}
 MIMETYPES = {
     ".m4a": "audio/mp4",
@@ -79,6 +81,19 @@ def _sniff_image(data):
     return None
 
 
+def _freeform(tags, name):
+    """MP4 freeform atom (----:com.apple.iTunes:<name>) as text."""
+    for key in tags.keys():
+        if key.lower().endswith(":" + name.lower()):
+            value = tags[key]
+            if isinstance(value, (list, tuple)):
+                value = value[0] if value else ""
+            if isinstance(value, bytes):
+                return value.decode("utf-8", "replace")
+            return str(value)
+    return ""
+
+
 def read_tags(path):
     """Return (meta dict, cover (bytes, mimetype) or None, duration seconds).
 
@@ -126,6 +141,7 @@ def read_tags(path):
             "genre": get("\xa9gen"),
             "track": _pair(tags.get("trkn")),
             "disc": _pair(tags.get("disk")),
+            "isrc": get("\xa9isr") or _freeform(tags, "ISRC"),
         }
         covr = tags.get("covr")
         if covr:
@@ -141,6 +157,7 @@ def read_tags(path):
             "genre": get("TCON"),
             "track": _pair(get("TRCK")),
             "disc": _pair(get("TPOS")),
+            "isrc": get("TSRC"),
         }
         for key in keys:
             if key.startswith("APIC"):
@@ -168,6 +185,7 @@ def read_tags(path):
             "genre": vget("genre"),
             "track": _pair(vget("tracknumber")),
             "disc": _pair(vget("discnumber")),
+            "isrc": vget("isrc"),
         }
         pictures = getattr(audio, "pictures", None)
         if pictures:
@@ -176,7 +194,7 @@ def read_tags(path):
     return meta, cover, duration
 
 
-def scan_library(music_dir):
+def _scan(music_dir, data_dir=None):
     """Scan the music folder. Returns (albums list, index dict id -> record).
 
     ``albums`` is JSON-ready; ``index`` maps track and album IDs to internal
@@ -203,8 +221,10 @@ def scan_library(music_dir):
                 albumartist = meta.get("albumartist") or artist
                 try:
                     mtime = os.path.getmtime(path)
+                    size = os.path.getsize(path)
                 except OSError:
                     mtime = 0.0
+                    size = 0
                 tracks.append({
                     "path": path,
                     "rel": rel,
@@ -219,6 +239,8 @@ def scan_library(music_dir):
                     "disc": int(meta.get("disc") or 1),
                     "duration": round(duration, 3),
                     "mtime": mtime,
+                    "size": size,
+                    "isrc": meta.get("isrc") or "",
                     "cover": cover,
                 })
 
@@ -269,6 +291,7 @@ def scan_library(music_dir):
             "tracks": [],
         }
         for t in group:
+            t["albumId"] = album_id
             album["tracks"].append({
                 "id": t["id"],
                 "title": t["title"],
@@ -279,6 +302,7 @@ def scan_library(music_dir):
                 "duration": t["duration"],
                 "streamUrl": "/api/stream/%s" % t["id"],
                 "coverUrl": "/api/cover/%s" % t["id"] if t["cover"] else None,
+                "_record": t,
             })
             index[t["id"]] = {"kind": "track", "path": t["path"], "ext": t["ext"],
                               "cover": t["cover"]}
@@ -287,4 +311,46 @@ def scan_library(music_dir):
 
     albums.sort(key=lambda a: (a["addedAt"], a["id"]), reverse=True)
     featured = albums[0]["id"] if albums else None
+
+    # PLAN-V2 Phase 1: one stable key per song across album copies.
+    # Deezer ID/date come from data/added.jsonl (+ batches) when the
+    # caller passes data_dir; otherwise identity falls back to ISRC /
+    # normalised artist+title+duration and the file date. No file is
+    # moved or deleted; the index is rewritten atomically on scan.
+    added = songkeys.load_added(data_dir)
+    batch_dz = songkeys.load_batch_dz(data_dir)
+    occurrences = []
+    for t in tracks:
+        record = added.get(os.path.abspath(t["path"]), {})
+        occurrences.append({
+            "title": t["title"], "artist": t["artist"],
+            "album": t["album"], "albumId": t.get("albumId"),
+            "trackId": t["id"], "path": t["path"],
+            "duration": t["duration"], "size": t["size"],
+            "isrc": t["isrc"],
+            "dz": songkeys.dz_from_row_id(record.get("id"), batch_dz),
+            "date": record.get("when") or t["mtime"],
+            "coverUrl": "/api/cover/%s" % t["id"] if t["cover"] else None,
+            "_record": t,
+        })
+    songs = songkeys.assign_keys(occurrences)
+    for occ in occurrences:
+        occ["_record"]["songKey"] = occ["songKey"]
+    for album in albums:
+        for track in album["tracks"]:
+            track["songKey"] = track.pop("_record").get("songKey")
+    if data_dir:
+        songkeys.write_index(data_dir, songs)
+    return albums, featured, index, songs
+
+
+def scan_library(music_dir, data_dir=None):
+    albums, featured, index, _songs = _scan(music_dir, data_dir)
     return albums, featured, index
+
+
+def scan_songs(music_dir, data_dir=None):
+    """Deduped songs for /api/songs (internal occurrence detail kept for
+    the download already-owned check; strip before sending)."""
+    _albums, _featured, _index, songs = _scan(music_dir, data_dir)
+    return songs

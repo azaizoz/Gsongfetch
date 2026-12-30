@@ -21,6 +21,9 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from . import songkeys
+from .library import scan_songs
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTIVE_STATES = ("queued", "running", "busy")
 BATCH_RE = re.compile(r"^\d{2,}$")
@@ -103,8 +106,13 @@ def preview_payload(entry, request):
         warnings.append("%d track(s) already queued in an earlier batch "
                         "and will be skipped." % by_reason["already queued"])
     if by_reason.get("already owned"):
-        warnings.append("%d track(s) already in your library and will be "
-                        "skipped." % by_reason["already owned"])
+        if not entry["tracks"]:
+            warnings.append("Every track is already in your library — "
+                            "nothing to download.")
+        else:
+            warnings.append("%d track(s) already in your library and "
+                            "will be skipped."
+                            % by_reason["already owned"])
     for reason in ("bonus disc", "live / demo / remix", "odd length"):
         if by_reason.get(reason):
             warnings.append("%d track(s) left out (%s)."
@@ -183,15 +191,71 @@ class JobManager:
     # -- lookup ----------------------------------------------------------
     def lookup(self, request):
         if self._lookup_fn is not None:
-            return self._lookup_fn(request)
-        wishlist = _wishlist()
-        have = wishlist.owned(self.music_dir) \
-            if os.path.isdir(self.music_dir) else set()
-        result = wishlist.lookup(
-            [(request["artist"], request["album"],
-              request["year"], request["genre"])],
-            have=have, batches_dir=self.batches_dir)
-        return result["albums"][0]
+            entry = self._lookup_fn(request)
+        else:
+            wishlist = _wishlist()
+            have = wishlist.owned(self.music_dir) \
+                if os.path.isdir(self.music_dir) else set()
+            result = wishlist.lookup(
+                [(request["artist"], request["album"],
+                  request["year"], request["genre"])],
+                have=have, batches_dir=self.batches_dir)
+            entry = result["albums"][0]
+        return self._filter_owned(entry)
+
+    def _filter_owned(self, entry):
+        """PLAN-V2 Phase 1: check every candidate's song key first.
+
+        A track already in the library (same Deezer ID, or same main
+        artist + title core + version tokens within +/-2s) is linked,
+        never queued or stored again; it moves to dropped with reason
+        "already owned". A duplicate inside the same request is dropped
+        as "already queued". wishlist's own already-queued / already-
+        owned drops are preserved untouched. Server layer only: the CLI
+        (tools/) is unchanged."""
+        if not entry.get("found") or not entry.get("tracks"):
+            return entry
+        try:
+            songs = scan_songs(self.music_dir, self.data_dir)
+        except Exception:
+            songs = []
+        kept, dropped, seen = [], list(entry["dropped"]), []
+        changed = False
+        for row in entry["tracks"]:
+            dz = row.get("dz") or songkeys.dz_from_row_id(row.get("id"))
+            owned = songkeys.find_owned(
+                songs, dz=dz, artist=row.get("artist", ""),
+                title=row.get("title", ""), duration=row.get("dur", 0))
+            if owned is not None:
+                dropped.append({"id": row.get("id"),
+                                "title": row.get("title"),
+                                "reason": "already owned"})
+                changed = True
+                continue
+            identity = songkeys.title_identity(row.get("artist", ""),
+                                               row.get("title", ""))
+            duplicate = any(
+                (dz and other_dz == dz)
+                or (other_identity == identity
+                    and songkeys._durations_match(other_dur,
+                                                  row.get("dur", 0)))
+                for other_dz, other_identity, other_dur in seen)
+            if duplicate:
+                dropped.append({"id": row.get("id"),
+                                "title": row.get("title"),
+                                "reason": "already queued"})
+                changed = True
+                continue
+            seen.append((dz, identity, row.get("dur", 0)))
+            kept.append(row)
+        if not changed:
+            return entry
+        entry = dict(entry)
+        entry["tracks"] = kept
+        entry["dropped"] = dropped
+        entry["size_mb"] = sum(float(r.get("dur") or 0)
+                               for r in kept) * 0.0162
+        return entry
 
     def preview(self, request):
         return preview_payload(self.lookup(request), request)
@@ -211,8 +275,13 @@ class JobManager:
                     409, "Every track is already queued in an earlier "
                          "batch. Retry that download instead of adding "
                          "it again.", batches=batches)
-            raise JobError(409, "Nothing new to download: every track is "
-                                "already in your library or was left out.")
+            if any(d["reason"] == "already owned"
+                   for d in entry["dropped"]):
+                raise JobError(409, "Nothing new to download: every "
+                                    "track is already in your library "
+                                    "or was left out.")
+            raise JobError(409, "Nothing new to download: every track "
+                                "was left out.")
         wishlist = _wishlist()
         with self._lock:
             batches = wishlist.write_batches(entry["tracks"],
