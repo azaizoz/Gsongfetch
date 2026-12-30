@@ -10,6 +10,8 @@ export type Track = {
   duration: number;
   streamUrl: string;
   coverUrl: string | null;
+  /** Stable song identity across album copies (PLAN-V2 Phase 1). */
+  songKey?: string;
   /** "stream" = from the home PC (default); "blob" = saved on this device. */
   source?: "stream" | "blob";
 };
@@ -26,6 +28,28 @@ export type Album = {
   coverUrl: string | null;
   tracks: Track[];
 };
+
+/** One deduped song from /api/songs: representative fields come from
+ * the first album it was added with; it still appears in every album's
+ * track list. */
+export type Song = {
+  key: string;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: string;
+  trackId: string;
+  streamUrl: string;
+  coverUrl: string | null;
+  duration: number;
+  dateAdded: string;
+  occurrences: number;
+  albums: { id: string; title: string }[];
+  occurrenceTrackIds: string[];
+  size: number;
+};
+
+export type SongsResponse = { songs: Song[]; count: number };
 
 export type LibraryResponse = {
   albums: Album[];
@@ -111,6 +135,7 @@ export const api = {
       8000,
     ),
   library: () => request<LibraryResponse>("/api/library", {}, 8000),
+  songs: () => request<SongsResponse>("/api/songs", {}, 8000),
   // Preview does a live Deezer lookup server-side, so it gets longer —
   // but still bounded.
   preview: (data: AlbumRequest) =>

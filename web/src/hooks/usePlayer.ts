@@ -116,8 +116,9 @@ export function usePlayer(onError: (message: string) => void) {
   // Media Session: lock-screen / notification controls on the phone.
   useEffect(() => {
     if (!("mediaSession" in navigator) || !track || !queue) return;
-    const artwork = queue.album.coverUrl
-      ? [{ src: new URL(queue.album.coverUrl, window.location.href).href }]
+    const cover = track.coverUrl ?? queue.album.coverUrl;
+    const artwork = cover
+      ? [{ src: new URL(cover, window.location.href).href }]
       : [];
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,

@@ -7,6 +7,7 @@ import { useLibrary } from "./hooks/useLibrary";
 import { usePlayer } from "./hooks/usePlayer";
 import { useReview } from "./hooks/useReview";
 import { AddAlbum } from "./components/AddAlbum";
+import { AllMusic } from "./components/AllMusic";
 import { AlbumPage } from "./components/AlbumPage";
 import { Downloads } from "./components/Downloads";
 import { Icon } from "./components/Icon";
@@ -18,10 +19,11 @@ import { Review } from "./components/Review";
 import { Empty, Logo } from "./components/ui";
 import { iconButton, outline, solid } from "./styles";
 
-type View = "Library" | "Album" | "Downloads" | "Review" | "Offline" | "Add album";
+type View = "Library" | "All music" | "Album" | "Downloads" | "Review" | "Offline" | "Add album";
 
 const NAV = [
   { label: "Library", icon: "library" },
+  { label: "All music", icon: "music" },
   { label: "Downloads", icon: "download" },
   { label: "Review", icon: "review" },
   { label: "Offline", icon: "device" },
@@ -343,7 +345,8 @@ export default function App() {
                 aria-label="Search library"
                 value={search}
                 onFocus={() => {
-                  if (view !== "Library") setView("Library");
+                  if (view !== "Library" && view !== "All music")
+                    setView("Library");
                 }}
                 onChange={(e) => setSearch(e.target.value)}
                 disabled={!online}
@@ -442,6 +445,15 @@ export default function App() {
                 void review.reload();
                 void library.reload().catch(() => undefined);
               }}
+            />
+          ) : view === "All music" ? (
+            <AllMusic
+              albums={library.albums}
+              search={search}
+              setSearch={setSearch}
+              player={player}
+              offline={offline}
+              notify={notify}
             />
           ) : view === "Album" && album ? (
             <AlbumPage album={album} back={() => setView("Library")} player={player} offline={offline} />

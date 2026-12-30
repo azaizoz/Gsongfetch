@@ -8,7 +8,7 @@
  * tracks in ONE transaction, so a failure (including QuotaExceededError)
  * never leaves a partial album behind. Already-saved tracks are skipped.
  */
-import type { Album, Track } from "./api";
+import type { Album, Song, Track } from "./api";
 import { friendlySaveError } from "./offlineLogic";
 import { createTimeout } from "./timeout";
 
@@ -27,6 +27,9 @@ export type SavedAlbumMeta = {
 export type SavedTrackMeta = {
   id: string;
   albumId: string;
+  /** Stable song key, when saved after PLAN-V2 Phase 1. Older saves
+   * have none and are matched by track id instead. */
+  songKey?: string;
   title: string;
   artist: string;
   disc: number;
@@ -124,9 +127,16 @@ export async function getAlbumCover(id: string): Promise<Blob | null> {
 }
 
 async function putSaved(album: AlbumRecord, tracks: TrackRecord[]): Promise<void> {
+  return putSavedMany([album], tracks);
+}
+
+async function putSavedMany(
+  albums: AlbumRecord[],
+  tracks: TrackRecord[],
+): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(["albums", "tracks"], "readwrite");
-  tx.objectStore("albums").put(album);
+  for (const album of albums) tx.objectStore("albums").put(album);
   for (const track of tracks) tx.objectStore("tracks").put(track);
   await transactionDone(tx);
 }
@@ -222,6 +232,7 @@ function trackRecord(album: Album, track: Track, audio: Blob, cover: Blob | null
   return {
     id: track.id,
     albumId: album.id,
+    songKey: track.songKey,
     title: track.title,
     artist: track.artist,
     disc: track.disc,
@@ -243,13 +254,20 @@ async function fetchCover(album: Album): Promise<Blob | null> {
   }
 }
 
-/** Save every not-yet-saved track of an album, atomically. */
+/** Save every not-yet-saved track of an album, atomically. A track
+ * whose song key is already saved (via another album copy or All
+ * music) is skipped, so the same song is never stored twice. */
 export async function saveAlbumToDevice(
   album: Album,
   alreadySaved: ReadonlySet<string>,
   onProgress: (progress: SaveProgress) => void,
+  alreadySavedSongKeys: ReadonlySet<string> = new Set(),
 ): Promise<{ saved: number; skipped: number }> {
-  const missing = album.tracks.filter((track) => !alreadySaved.has(track.id));
+  const missing = album.tracks.filter(
+    (track) =>
+      !alreadySaved.has(track.id) &&
+      !(track.songKey && alreadySavedSongKeys.has(track.songKey)),
+  );
   const cover = await fetchCover(album);
   const records: TrackRecord[] = [];
   let bytes = 0;
@@ -293,6 +311,71 @@ export async function saveTrackToDevice(
     throw new Error(friendlySaveError(err));
   }
   onProgress({ done: 1, total: 1, bytes: audio.size, currentTitle: track.title });
+}
+
+/** Save deduped songs (All music) to this device, atomically: every
+ * missing song is fetched first, then all album shells + tracks land
+ * in ONE transaction, so a failure (including quota) saves nothing.
+ * Songs are stored under their first album, keyed by song key, so a
+ * later album save of another copy does not duplicate the audio. */
+export async function saveSongsToDevice(
+  songs: Song[],
+  albumsById: ReadonlyMap<string, Album>,
+  alreadySaved: ReadonlySet<string>,
+  alreadySavedSongKeys: ReadonlySet<string>,
+  onProgress: (progress: SaveProgress) => void,
+): Promise<{ saved: number; skipped: number }> {
+  const missing = songs.filter(
+    (song) =>
+      !alreadySavedSongKeys.has(song.key) &&
+      !song.occurrenceTrackIds.some((id) => alreadySaved.has(id)),
+  );
+  const covers = new Map<string, Blob | null>();
+  const albumRecords = new Map<string, AlbumRecord>();
+  const records: TrackRecord[] = [];
+  let bytes = 0;
+  for (const [index, song] of missing.entries()) {
+    onProgress({ done: index, total: missing.length, bytes, currentTitle: song.title });
+    const album = albumsById.get(song.albumId);
+    if (!covers.has(song.albumId)) {
+      covers.set(song.albumId, album ? await fetchCover(album) : null);
+    }
+    const cover = covers.get(song.albumId) ?? null;
+    if (album && !albumRecords.has(album.id)) {
+      albumRecords.set(album.id, albumRecord(album, cover));
+    }
+    const before = bytes;
+    const audio = await fetchBlob(song.streamUrl, (received) => {
+      onProgress({
+        done: index,
+        total: missing.length,
+        bytes: before + received,
+        currentTitle: song.title,
+      });
+    });
+    bytes += audio.size;
+    records.push({
+      id: song.trackId,
+      albumId: song.albumId,
+      songKey: song.key,
+      title: song.title,
+      artist: song.artist,
+      disc: 1,
+      track: 0,
+      duration: song.duration,
+      size: audio.size,
+      savedAt: new Date().toISOString(),
+      audio,
+      cover,
+    });
+    onProgress({ done: index + 1, total: missing.length, bytes, currentTitle: song.title });
+  }
+  try {
+    await putSavedMany([...albumRecords.values()], records);
+  } catch (err) {
+    throw new Error(friendlySaveError(err));
+  }
+  return { saved: records.length, skipped: songs.length - missing.length };
 }
 
 /** Ask the browser to keep saved music (best effort; may be refused). */

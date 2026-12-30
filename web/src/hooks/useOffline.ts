@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Album, Track } from "../api";
+import type { Album, Song, Track } from "../api";
 import {
   deleteSavedAlbum,
   deleteSavedTrack,
@@ -8,6 +8,7 @@ import {
   listSaved,
   requestPersistentStorage,
   saveAlbumToDevice,
+  saveSongsToDevice,
   saveTrackToDevice,
   storageEstimate,
 } from "../offline";
@@ -56,6 +57,24 @@ export function useOffline(notify: (message: string) => void) {
   }, []);
 
   const savedTrackIds = useMemo(() => new Set(tracks.map((t) => t.id)), [tracks]);
+  const savedSongKeys = useMemo(
+    () =>
+      new Set(
+        tracks.map((t) => t.songKey).filter((k): k is string => Boolean(k)),
+      ),
+    [tracks],
+  );
+  /** Tracks of an album already on this device, by track id or by song
+   * key (saved via another album copy or All music). */
+  const savedCountFor = useCallback(
+    (album: Album) =>
+      album.tracks.filter(
+        (track) =>
+          savedTrackIds.has(track.id) ||
+          (track.songKey !== undefined && savedSongKeys.has(track.songKey)),
+      ).length,
+    [savedSongKeys, savedTrackIds],
+  );
   const savedCountByAlbum = useMemo(() => {
     const counts = new Map<string, number>();
     for (const track of tracks) {
@@ -71,9 +90,8 @@ export function useOffline(notify: (message: string) => void) {
   );
 
   const stateFor = useCallback(
-    (album: Album) =>
-      savedState(savedCountByAlbum.get(album.id) ?? 0, album.tracks.length),
-    [savedCountByAlbum],
+    (album: Album) => savedState(savedCountFor(album), album.tracks.length),
+    [savedCountFor],
   );
 
   const setAlbumProgress = useCallback((albumId: string, value: SaveProgress | null) => {
@@ -100,8 +118,11 @@ export function useOffline(notify: (message: string) => void) {
         currentTitle: "",
       });
       try {
-        const result = await saveAlbumToDevice(album, savedTrackIds, (value) =>
-          setAlbumProgress(album.id, value),
+        const result = await saveAlbumToDevice(
+          album,
+          savedTrackIds,
+          (value) => setAlbumProgress(album.id, value),
+          savedSongKeys,
         );
         notify(
           result.saved > 0
@@ -115,13 +136,16 @@ export function useOffline(notify: (message: string) => void) {
         await reload();
       }
     },
-    [notify, progress, reload, savedTrackIds, setAlbumProgress, stateFor],
+    [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress, stateFor],
   );
 
   const saveTrack = useCallback(
     async (album: Album, track: Track) => {
       if (progress[album.id]) return;
-      if (savedTrackIds.has(track.id)) {
+      if (
+        savedTrackIds.has(track.id) ||
+        (track.songKey !== undefined && savedSongKeys.has(track.songKey))
+      ) {
         notify("Already saved on this device.");
         return;
       }
@@ -138,7 +162,41 @@ export function useOffline(notify: (message: string) => void) {
         await reload();
       }
     },
-    [notify, progress, reload, savedTrackIds, setAlbumProgress],
+    [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress],
+  );
+
+  /** Save deduped songs from All music (one copy per song). */
+  const saveSongs = useCallback(
+    async (songs: Song[], albums: Album[]) => {
+      if (progress["all-music"]) return;
+      void requestPersistentStorage();
+      setAlbumProgress("all-music", {
+        done: 0,
+        total: songs.length,
+        bytes: 0,
+        currentTitle: "",
+      });
+      try {
+        const result = await saveSongsToDevice(
+          songs,
+          new Map(albums.map((album) => [album.id, album])),
+          savedTrackIds,
+          savedSongKeys,
+          (value) => setAlbumProgress("all-music", value),
+        );
+        notify(
+          result.saved > 0
+            ? `${result.saved} ${result.saved === 1 ? "song" : "songs"} saved to this device.`
+            : "Already saved on this device.",
+        );
+      } catch (err) {
+        notify(friendlySaveError(err));
+      } finally {
+        setAlbumProgress("all-music", null);
+        await reload();
+      }
+    },
+    [notify, progress, reload, savedSongKeys, savedTrackIds, setAlbumProgress],
   );
 
   const revoke = useCallback((key: string) => {
@@ -211,6 +269,7 @@ export function useOffline(notify: (message: string) => void) {
           duration: track.duration,
           streamUrl: url,
           coverUrl: cover,
+          songKey: track.songKey,
           source: "blob",
         });
       }
@@ -238,10 +297,13 @@ export function useOffline(notify: (message: string) => void) {
     storage,
     blobBytes,
     savedTrackIds,
+    savedSongKeys,
     savedCountByAlbum,
+    savedCountFor,
     stateFor,
     saveAlbum,
     saveTrack,
+    saveSongs,
     removeAlbum,
     removeTrack,
     coverUrl,

@@ -61,7 +61,7 @@ export function Player({ player }: { player: PlayerState }) {
               className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left"
             >
               <span className="block size-10 shrink-0 overflow-hidden rounded-lg md:size-12">
-                <AlbumArt album={queue.album} />
+                <AlbumArt album={{ ...queue.album, coverUrl: track.coverUrl ?? queue.album.coverUrl }} />
               </span>
               <span className="min-w-0">
                 <span className="block truncate text-sm font-bold">{track.title}</span>
@@ -111,7 +111,7 @@ export function Player({ player }: { player: PlayerState }) {
       {full && queue && track && (
         <Modal title="Now playing" close={() => setFull(false)}>
           <div className="mx-auto aspect-square max-w-[300px] overflow-hidden rounded-2xl">
-            <AlbumArt album={queue.album} />
+            <AlbumArt album={{ ...queue.album, coverUrl: track.coverUrl ?? queue.album.coverUrl }} />
           </div>
           <h3 className="mt-4 font-display text-2xl font-extrabold">{track.title}</h3>
           <p className="text-sm text-muted">

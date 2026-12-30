@@ -194,7 +194,7 @@ export function Library({
                     open={() => open(album)}
                     play={() => player.playAlbum(album)}
                     savedState={offline.stateFor(album)}
-                    savedCount={offline.savedCountByAlbum.get(album.id) ?? 0}
+                    savedCount={offline.savedCountFor(album)}
                     saving={offline.progress[album.id] ?? null}
                     save={() => void offline.saveAlbum(album)}
                   />

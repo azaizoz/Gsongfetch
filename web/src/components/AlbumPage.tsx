@@ -28,7 +28,7 @@ export function AlbumPage({
     .filter(Boolean)
     .join(" · ");
   const saved = offline.stateFor(album);
-  const savedCount = offline.savedCountByAlbum.get(album.id) ?? 0;
+  const savedCount = offline.savedCountFor(album);
   const saving = offline.progress[album.id] ?? null;
   const percent = saving ? progressPercent(saving.done, saving.total) : null;
 
@@ -125,25 +125,27 @@ export function AlbumPage({
                   play={() => player.playAlbum(album, index)}
                   active={player.queue?.album.id === album.id && player.queue.index === index}
                   playing={player.playing}
-                  saved={offline.savedTrackIds.has(track.id)}
+                  saved={offline.savedTrackIds.has(track.id) || (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey))}
                   action={
                     <button
-                      className={`${iconButton} ${offline.savedTrackIds.has(track.id) ? "!text-lime" : ""}`}
+                      className={`${iconButton} ${offline.savedTrackIds.has(track.id) || (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey)) ? "!text-lime" : ""}`}
                       disabled={Boolean(saving)}
                       title={
-                        offline.savedTrackIds.has(track.id)
+                        offline.savedTrackIds.has(track.id) ||
+                        (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey))
                           ? "Saved offline"
                           : "Download to device"
                       }
                       aria-label={
-                        offline.savedTrackIds.has(track.id)
+                        offline.savedTrackIds.has(track.id) ||
+                        (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey))
                           ? `${track.title} saved offline`
                           : `Download ${track.title} to device`
                       }
                       onClick={() => void offline.saveTrack(album, track)}
                     >
                       <Icon
-                        name={offline.savedTrackIds.has(track.id) ? "check" : "download"}
+                        name={offline.savedTrackIds.has(track.id) || (track.songKey !== undefined && offline.savedSongKeys.has(track.songKey)) ? "check" : "download"}
                         size={18}
                       />
                     </button>
