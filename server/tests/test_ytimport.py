@@ -76,8 +76,13 @@ class UrlValidationTest(unittest.TestCase):
                 + LIST_ID,
                 "https://youtu.be/abcDEF12345?list=" + LIST_ID,
                 "https://music.youtube.com/browse/VL" + LIST_ID,
+                # YouTube Music curated playlists are RDCLAK5uy_...,
+                # not radio mixes.
+                "https://music.youtube.com/playlist"
+                "?list=RDCLAK5uy_testPlaylist1234567890abcd",
         ):
-            self.assertEqual(self.ok(url), LIST_ID, url)
+            self.assertTrue(self.ok(url).endswith(
+                "testPlaylist1234567890abcd"), url)
 
     def test_rejected(self):
         for url in (

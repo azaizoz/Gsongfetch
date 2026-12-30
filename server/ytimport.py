@@ -142,7 +142,9 @@ def parse_playlist_url(body):
         playlist_id = values[0]
     if not playlist_id or not _PLAYLIST_ID_RE.match(playlist_id):
         raise ImportError_("That playlist link is not valid.")
-    if playlist_id in ("WL", "LL") or playlist_id.startswith("RD"):
+    if playlist_id in ("WL", "LL") or (
+            playlist_id.startswith("RD")
+            and not playlist_id.startswith("RDCLAK5uy_")):
         raise ImportError_(
             "Watch Later, Liked and radio/mix lists cannot be "
             "imported. Save the songs as a public or unlisted "
