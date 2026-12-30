@@ -5,6 +5,14 @@ YouTube playlist become batch rows in exactly the album row format
 (chunked at the usual batch size) under one job, so the same queue,
 pacing, sound check and Review apply. See server/ytimport.py.
 
+PLAN-V2 Phase 5 adds an artist job: the missing songs of a whole
+discography (server/artist.py) become batch rows in exactly the album
+row format, chunked small (25 songs) under one job so it can be paused
+or cancelled between batches. Pause holds the job ("held") before the
+next batch; cancel stops the remaining batches ("cancelled") and keeps
+what already downloaded. Both states and the next-batch position are
+persisted in jobs.json, so they survive a restart.
+
 PLAN-V2 Phase 2 adds single-song search/preview/jobs on the same queue:
 a picked Deezer track becomes a one-row batch in exactly the album row
 format, so run.sh/get.py (matching, sound check, Review, added.jsonl)
@@ -27,6 +35,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,6 +58,7 @@ DEEZER_TIMEOUT = 8.0
 DEEZER_MAX_BYTES = 1024 * 1024
 SONG_SEARCH_FETCH = 15     # candidates fetched; at most 5 are shown
 SONG_SEARCH_SHOW = 5
+ARTIST_CHUNK = 25        # songs per batch in an artist request
 
 
 class JobError(Exception):
@@ -290,7 +300,7 @@ def preview_payload(entry, request):
 
 class JobManager:
     def __init__(self, data_dir, music_dir, lookup_fn=None, runner=None,
-                 poll_interval=2.0, deezer_fn=None):
+                 poll_interval=2.0, deezer_fn=None, free_bytes_fn=None):
         self.data_dir = data_dir
         self.music_dir = music_dir
         self.batches_dir = os.path.join(data_dir, "batches")
@@ -299,6 +309,7 @@ class JobManager:
         self.logs_dir = os.path.join(self.web_dir, "logs")
         self._lookup_fn = lookup_fn
         self._deezer_fn = deezer_fn
+        self._free_bytes_fn = free_bytes_fn
         self._runner = runner or self._default_runner
         self.poll_interval = poll_interval
         self._lock = threading.RLock()
@@ -453,6 +464,23 @@ class JobManager:
     def queued_batches_for(self, dz, artist, title, duration):
         return self._queued_batches_for(dz, artist, title, duration)
 
+    def deezer(self, path):
+        """Bounded Deezer read for server/artist.py (same client as
+        the single-song search)."""
+        return self._deezer(path)
+
+    def free_disk_bytes(self):
+        """Free bytes on the music folder's filesystem."""
+        if self._free_bytes_fn is not None:
+            return int(self._free_bytes_fn())
+        path = os.path.abspath(self.music_dir)
+        while not os.path.isdir(path):
+            parent = os.path.dirname(path)
+            if parent == path:
+                break
+            path = parent
+        return shutil.disk_usage(path).free
+
     def fetch_song_row(self, dz_id):
         return self._fetch_song_row(dz_id)
 
@@ -514,6 +542,77 @@ class JobManager:
                     None),
                 "matchedArtist": None,
                 "matchedAlbum": playlist_name,
+                "batches": batches,
+                "state": "queued",
+                "createdAt": _now(),
+                "startedAt": None,
+                "finishedAt": None,
+                "error": None,
+                "retryCount": 0,
+            }
+            self._jobs.append(job)
+            self._save()
+        self._wake.set()
+        return self.job_view(job)
+
+    def create_artist_job(self, rows, artist_name, artist_id, cover_url,
+                          release_count, estimated_size_mb):
+        """One grouped, chunked job for an artist's missing songs.
+
+        Rows are batch rows in the album format (from
+        server/artist.py), already deduped across editions; owned /
+        queued songs are re-checked under the lock and dropped, so a
+        song is never downloaded or queued twice. Batches hold
+        ARTIST_CHUNK songs so pause/cancel land between batches.
+        Raises JobError(409) when nothing is left to download."""
+        wishlist = _wishlist()
+        with self._lock:
+            songs = self._library_songs()
+            kept, seen = [], []
+            for row in rows:
+                if songkeys.find_owned(
+                        songs, dz=row["dz"], artist=row["artist"],
+                        title=row["title"], duration=row["dur"]) is not None:
+                    continue
+                if self._queued_batches_for(
+                        row["dz"], row["artist"], row["title"],
+                        row["dur"]):
+                    continue
+                identity = songkeys.title_identity(row["artist"],
+                                                   row["title"])
+                if any((row["dz"] and other_dz == row["dz"])
+                       or (other_identity == identity
+                           and songkeys._durations_match(other_dur,
+                                                         row["dur"]))
+                       for other_dz, other_identity, other_dur in seen):
+                    continue
+                seen.append((row["dz"], identity, row["dur"]))
+                kept.append(row)
+            if not kept:
+                raise JobError(409, "Nothing new to download: every "
+                                    "picked song is already in your "
+                                    "library or already queued.")
+            batches = wishlist.write_batches(
+                kept, size=ARTIST_CHUNK, batches_dir=self.batches_dir)
+            job = {
+                "id": "job_" + secrets.token_hex(6),
+                "kind": "artist",
+                "title": artist_name,
+                "artist": artist_name,
+                "album": "%d release(s)" % release_count,
+                "year": "",
+                "genre": "",
+                "coverUrl": cover_url,
+                "matchedArtist": artist_name,
+                "matchedAlbum": None,
+                "artistId": artist_id,
+                "releaseCount": release_count,
+                "totalSongs": len(kept),
+                "estimatedSizeMb": estimated_size_mb,
+                "chunkSize": ARTIST_CHUNK,
+                "nextBatch": 0,
+                "pauseRequested": False,
+                "cancelRequested": False,
                 "batches": batches,
                 "state": "queued",
                 "createdAt": _now(),
@@ -800,9 +899,82 @@ class JobManager:
             job["state"] = "queued"
             job["error"] = None
             job["finishedAt"] = None
+            if job.get("kind") == "artist":
+                job["pauseRequested"] = False
+                job["cancelRequested"] = False
+            if done_with_errors and job.get("kind") == "artist":
+                # Every batch ran; rerun them all so only the missing
+                # songs are fetched (get.py skips downloaded ones).
+                job["nextBatch"] = 0
             job["retryCount"] = job.get("retryCount", 0) + 1
             self._save()
         self._wake.set()
+        return self.job_view(job)
+
+    # -- artist job control (PLAN-V2 Phase 5) --------------------------
+    def _find_job(self, job_id):
+        job = next((j for j in self._jobs if j["id"] == job_id), None)
+        if job is None:
+            raise JobError(404, "job not found")
+        return job
+
+    def _artist_job(self, job_id):
+        job = self._find_job(job_id)
+        if job.get("kind") != "artist":
+            raise JobError(409, "only an artist download can be "
+                                "paused, resumed or cancelled")
+        return job
+
+    def pause(self, job_id):
+        """Hold an artist job before its next batch. A batch already
+        running finishes first; nothing is interrupted mid-batch."""
+        with self._lock:
+            job = self._artist_job(job_id)
+            if job["state"] in ("queued", "busy"):
+                job["state"] = "held"
+                job["pauseRequested"] = False
+            elif job["state"] == "running":
+                job["pauseRequested"] = True
+            else:
+                raise JobError(409, "only a waiting or downloading "
+                                    "artist request can be paused")
+            self._save()
+        return self.job_view(job)
+
+    def resume(self, job_id):
+        with self._lock:
+            job = self._artist_job(job_id)
+            if job["state"] != "held":
+                raise JobError(409, "only a held artist request "
+                                    "can be resumed")
+            job["state"] = "queued"
+            job["pauseRequested"] = False
+            job["cancelRequested"] = False
+            job["finishedAt"] = None
+            job["error"] = None
+            self._save()
+        self._wake.set()
+        return self.job_view(job)
+
+    def cancel(self, job_id):
+        """Cancel the remaining batches of an artist job. Songs
+        already downloaded stay; a batch already running finishes
+        first, then the rest never starts."""
+        with self._lock:
+            job = self._artist_job(job_id)
+            if job["state"] == "running":
+                job["cancelRequested"] = True
+                job["pauseRequested"] = False
+            elif job["state"] in ("queued", "busy", "held",
+                                  "paused", "failed"):
+                job["state"] = "cancelled"
+                job["pauseRequested"] = False
+                job["cancelRequested"] = False
+                job["finishedAt"] = _now()
+            else:
+                raise JobError(409, "this download can no longer "
+                                    "be cancelled")
+            self._save()
         return self.job_view(job)
 
     def list_jobs(self):
@@ -895,9 +1067,25 @@ class JobManager:
             if job["state"] == "done" and view["hasErrors"]
             else job["state"])
         view["note"] = self._note(job, progress["error"])
+        if job.get("kind") == "artist":
+            view["batchCount"] = len(job["batches"])
+            view["completedBatches"] = min(
+                max(int(job.get("nextBatch") or 0), 0),
+                len(job["batches"]))
         return view
 
     def _note(self, job, error_count=0):
+        if job["state"] == "held":
+            return ("Paused by you. Songs already downloaded are kept; "
+                    "press Resume to continue with the next batch.")
+        if job["state"] == "cancelled":
+            return ("Cancelled. Songs already downloaded are kept; "
+                    "the remaining batches were not downloaded.")
+        if job["state"] == "running" and job.get("cancelRequested"):
+            return ("Cancelling after the current batch finishes. "
+                    "Songs already downloaded are kept.")
+        if job["state"] == "running" and job.get("pauseRequested"):
+            return "Pausing after the current batch finishes."
         if job["state"] == "busy":
             return ("Waiting: another download (started by hand) is "
                     "running on your home PC.")
@@ -963,20 +1151,55 @@ class JobManager:
                 continue
             self.run_job(job)
 
+    def _stop_requested(self, job):
+        """Apply a pending pause/cancel between batches. Returns True
+        when the worker must stop this job now. Persisted flags make
+        a pause/cancel asked before a restart land before the next
+        batch runs after it."""
+        with self._lock:
+            if job["state"] == "cancelled" or job.get("cancelRequested"):
+                job["state"] = "cancelled"
+                job["pauseRequested"] = False
+                job["cancelRequested"] = False
+                job["finishedAt"] = _now()
+                self._save()
+                return True
+            if job["state"] == "held" or job.get("pauseRequested"):
+                job["state"] = "held"
+                job["pauseRequested"] = False
+                self._save()
+                return True
+        return False
+
     def run_job(self, job):
         """Run one job to a terminal/paused state. Used by the worker
-        thread; tests call it directly with a fake runner."""
+        thread; tests call it directly with a fake runner. Artist
+        jobs resume at their persisted next batch and honour
+        pause/cancel between batches; other jobs run every batch
+        exactly as before."""
         self._update(job, startedAt=job.get("startedAt") or _now())
-        for batch in job["batches"]:
+        start = 0
+        if job.get("kind") == "artist":
+            start = min(max(int(job.get("nextBatch") or 0), 0),
+                        len(job["batches"]))
+        for index in range(start, len(job["batches"])):
+            batch = job["batches"][index]
             if not BATCH_RE.match(batch):
                 self._update(job, state="failed",
                              error="invalid batch record",
                              finishedAt=_now())
                 return
+            if job.get("kind") == "artist" and self._stop_requested(job):
+                return
             while self.lock_held():
+                if job.get("kind") == "artist" \
+                        and self._stop_requested(job):
+                    return
                 if job["state"] != "busy":
                     self._update(job, state="busy")
                 time.sleep(self.poll_interval)
+            if job.get("kind") == "artist" and self._stop_requested(job):
+                return
             self._update(job, state="running")
             code = self._runner(job, batch)
             if code == 75:
@@ -989,7 +1212,18 @@ class JobManager:
                              error=tail[-300:] or
                              "download failed (exit %s)" % code)
                 return
-        self._update(job, state="done", finishedAt=_now(), error=None)
+            if job.get("kind") == "artist":
+                self._update(job, nextBatch=index + 1)
+                if index + 1 < len(job["batches"]) \
+                        and self._stop_requested(job):
+                    return
+        if job.get("kind") == "artist":
+            self._update(job, state="done", finishedAt=_now(),
+                         error=None, pauseRequested=False,
+                         cancelRequested=False)
+        else:
+            self._update(job, state="done", finishedAt=_now(),
+                         error=None)
 
     def _default_runner(self, job, batch):
         os.makedirs(self.logs_dir, exist_ok=True)

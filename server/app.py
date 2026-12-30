@@ -11,6 +11,9 @@ PLAN-V2 Phase 3: playlists (song keys, never file copies) and player
 settings, stored in data/web/playlists.json (server/playlists.py).
 PLAN-V2 Phase 4: import a YouTube playlist -- preview (in memory,
 writes nothing) then confirm (server/ytimport.py).
+PLAN-V2 Phase 5: all songs of an artist -- search, discography
+preview (writes nothing), confirm queues chunked batches that can be
+paused/resumed/cancelled between batches (server/artist.py).
 The server binds 127.0.0.1;
 Tailscale Serve provides the HTTPS front door. Never expose it publicly.
 
@@ -36,6 +39,7 @@ from .jobs import (JobError, JobManager, validate_album_input,
 from .library import MIMETYPES, scan_library, scan_songs
 from .playlists import PlaylistError, PlaylistManager
 from .review import ReviewError, ReviewManager
+from .artist import ArtistManager, validate_artist_search_input
 from .ytimport import ImportError_, ImportManager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +50,8 @@ SONG_LIMIT = 20          # single-song Deezer calls per minute per IP
 SONG_WINDOW = 60.0
 IMPORT_LIMIT = 20        # playlist import calls per minute per IP
 IMPORT_WINDOW = 60.0
+ARTIST_LIMIT = 20        # artist Deezer calls per minute per IP
+ARTIST_WINDOW = 60.0
 
 # Phase 4: fonts are self-hosted, so no Google origins remain. blob: is
 # for saved-music playback/artwork; worker-src/manifest-src pin the PWA
@@ -74,6 +80,8 @@ def _config(overrides=None):
         "DEEZER_FN": None,
         "SONG_LIMIT": SONG_LIMIT,
         "IMPORT_LIMIT": IMPORT_LIMIT,
+        "ARTIST_LIMIT": ARTIST_LIMIT,
+        "FREE_BYTES_FN": None,
         "YTDLP_FN": None,
         "YT_IMPORT_MAX": None,
         "JOB_RUNNER": None,
@@ -103,7 +111,8 @@ def create_app(overrides=None):
                       lookup_fn=cfg.get("LOOKUP_FN"),
                       runner=cfg.get("JOB_RUNNER"),
                       poll_interval=cfg.get("POLL_INTERVAL", 2.0),
-                      deezer_fn=cfg.get("DEEZER_FN"))
+                      deezer_fn=cfg.get("DEEZER_FN"),
+                      free_bytes_fn=cfg.get("FREE_BYTES_FN"))
     app.extensions["songfetch_jobs"] = jobs
     review = ReviewManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"])
     app.extensions["songfetch_review"] = review
@@ -116,11 +125,14 @@ def create_app(overrides=None):
                               ytdlp_fn=cfg.get("YTDLP_FN"),
                               **yt_import_kwargs)
     app.extensions["songfetch_yt_import"] = yt_import
+    artist = ArtistManager(jobs)
+    app.extensions["songfetch_artist"] = artist
     if cfg.get("START_WORKER", True):
         jobs.start()
     login_attempts = {}  # ip -> [timestamps]
     song_attempts = {}   # ip -> [timestamps] for Deezer song calls
     import_attempts = {}  # ip -> [timestamps] for playlist imports
+    artist_attempts = {}  # ip -> [timestamps] for artist calls
 
     # -- helpers ---------------------------------------------------------
     def error(message, status):
@@ -391,6 +403,28 @@ def create_app(overrides=None):
             return jsonify(error=exc.message, **exc.extra), exc.status
 
 
+    # -- PLAN-V2 Phase 5: artist job control -------------------------
+    def job_control(action, job_id):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        try:
+            return jsonify(job=getattr(jobs, action)(job_id))
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+
+    @app.post("/api/jobs/<job_id>/pause")
+    def pause_job(job_id):
+        return job_control("pause", job_id)
+
+    @app.post("/api/jobs/<job_id>/resume")
+    def resume_job(job_id):
+        return job_control("resume", job_id)
+
+    @app.post("/api/jobs/<job_id>/cancel")
+    def cancel_job(job_id):
+        return job_control("cancel", job_id)
+
     # -- Phase 3: review ---------------------------------------------
     @app.get("/api/review")
     def list_review():
@@ -547,6 +581,48 @@ def create_app(overrides=None):
         except Exception:
             return error("The import could not be finished. "
                          "Try again.", 502)
+
+    # -- PLAN-V2 Phase 5: all songs of an artist ---------------------
+    def artist_rate_limited():
+        now = time.monotonic()
+        ip = request.remote_addr or "unknown"
+        attempts = [t for t in artist_attempts.get(ip, [])
+                    if now - t < ARTIST_WINDOW]
+        if len(attempts) >= cfg.get("ARTIST_LIMIT", ARTIST_LIMIT):
+            artist_attempts[ip] = attempts
+            return error("too many artist searches, wait a minute", 429)
+        attempts.append(now)
+        artist_attempts[ip] = attempts
+        return None
+
+    def artist_call(fn, status=200):
+        denied = require_auth_csrf()
+        if denied:
+            return denied
+        limited = artist_rate_limited()
+        if limited:
+            return limited
+        try:
+            return jsonify(fn()), status
+        except JobError as exc:
+            return jsonify(error=exc.message, **exc.extra), exc.status
+        except Exception:
+            return error("artist lookup failed, try again", 502)
+
+    @app.post("/api/artist-search")
+    def artist_search():
+        return artist_call(lambda: artist.search(
+            validate_artist_search_input(request.get_json(silent=True))))
+
+    @app.post("/api/artist-preview")
+    def artist_preview():
+        return artist_call(lambda: artist.preview(
+            validate_song_id_input(request.get_json(silent=True))))
+
+    @app.post("/api/artist-jobs")
+    def create_artist_job():
+        return artist_call(
+            lambda: artist.confirm(request.get_json(silent=True)), 201)
 
     @app.route("/api/<path:_rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(_rest):
