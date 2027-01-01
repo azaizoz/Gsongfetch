@@ -12,6 +12,7 @@ import {
   setValues,
   withOwn,
 } from "../src/soundLogic.ts";
+import { presetForGenre } from "../src/genreLogic.ts";
 import { PRESETS } from "../src/soundPresets.ts";
 
 const RATE = 48000;
@@ -112,4 +113,21 @@ test("a dragged band draws its neighbours, and fades cover both ends", () => {
   assert.equal(fadeGain(50, 100, 4), 1);
   assert.ok(fadeGain(98, 100, 4) < 0.75);
   assert.equal(fadeGain(0, 100, 0), 1);
+});
+
+test("genres pick a preset, narrow ones before broad ones", () => {
+  const picks = {
+    Metal: "biker", "Black Metal": "frostnatt", "Nu-Metal": "basement", "Rap/Hip Hop": "nba",
+    "Trap Metal": "dogboy", "Post-Punk": "metr", "Pop": "mog", "Synth-pop": "vice", "Raï": "wahrane",
+    "Neo Soul": "soul", "R&B": "velvet", "Electro": "cyber", "Classical": "lift", "Trip Hop": "bus",
+  };
+  for (const [genre, key] of Object.entries(picks)) assert.equal(presetForGenre(genre), key, genre);
+  assert.equal(presetForGenre(""), null);
+  assert.equal(presetForGenre("Spoken word"), null);
+});
+
+test("similar presets sit together and carry no description", () => {
+  const groups = PRESETS.map((p) => p.group);
+  assert.equal(groups.filter((g, i) => g !== groups[i - 1]).length, new Set(groups).size);
+  assert.ok(PRESETS.every((p) => !p.name.includes(":")));
 });

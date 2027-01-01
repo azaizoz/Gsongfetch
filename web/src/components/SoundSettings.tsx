@@ -6,6 +6,8 @@ import { PRESETS } from "../soundPresets";
 import { field, outline, solid } from "../styles";
 import { Modal } from "./ui";
 
+const GROUPS = [...new Set(PRESETS.map((p) => p.group).filter(Boolean))];
+
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`);
 
 export function SoundSettings({ controls, close }: { controls: SoundControls; close: () => void }) {
@@ -55,6 +57,9 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
             <div className="flex flex-wrap gap-2">
               {chip(settings.on ? "Equalizer on" : "Equalizer off", settings.on, () =>
                 controls.update({ on: !settings.on }))}
+              {chip("Auto", settings.auto, () =>
+                // Switched off, the preset now playing stays.
+                controls.update({ auto: !settings.auto, preset: controls.preset.key, on: true }))}
               {chip("8D", settings.eight, () => controls.update({ eight: !settings.eight }))}
               {controls.changed && (
                 <button className={outline} onClick={controls.reset}>
@@ -82,15 +87,26 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
               <select
                 className={field}
                 value={controls.preset.key}
-                onChange={(e) => controls.update({ preset: e.target.value, on: true })}
+                onChange={(e) => controls.update({ preset: e.target.value, auto: false, on: true })}
               >
-                {PRESETS.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                  </option>
+                <option value={PRESETS[0].key}>{PRESETS[0].name}</option>
+                {GROUPS.map((group) => (
+                  <optgroup key={group} label={group}>
+                    {PRESETS.filter((p) => p.group === group).map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </label>
+
+            {settings.auto && settings.on && controls.genre !== null && (
+              <p className="text-sm text-muted">
+                {controls.genre ? `Genre: ${controls.genre}` : "No genre found for this song."}
+              </p>
+            )}
 
             <div className={`space-y-4 ${settings.on ? "" : "opacity-50"}`}>
               <div className="grid grid-cols-10 text-center text-xs tabular-nums">

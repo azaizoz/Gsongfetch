@@ -76,6 +76,35 @@ class ApiTest(unittest.TestCase):
         make_mp3(os.path.join(self.music, "Portishead", "Dummy", "02 Sour Times.mp3"),
                  "Sour Times", track="2/11")
 
+    # -- genre -----------------------------------------------------------
+    def test_genre_from_tag_else_deezer_once(self):
+        calls = []
+
+        def deezer(path):
+            calls.append(path)
+            if path.startswith("search/album"):
+                return {"data": [{"id": 7, "title": "Untagged",
+                                  "artist": {"name": "Portishead"}}]}
+            return {"genres": {"data": [{"name": "Electro"}]}}
+
+        self.app.extensions["songfetch_jobs"]._deezer_fn = deezer
+        self.add_dummy()
+        make_mp3(os.path.join(self.music, "Portishead", "Untagged", "01 A.mp3"),
+                 "A", album="Untagged", genre="")
+        self.login()
+        albums = self.client.get("/api/library", base_url=self.base).get_json()["albums"]
+        ids = {a["title"]: a["tracks"][0]["id"] for a in albums}
+
+        def genre(track_id):
+            return self.client.get("/api/genre/" + track_id, base_url=self.base)
+
+        self.assertEqual(genre(ids["Dummy"]).get_json()["genre"], "Trip Hop")
+        self.assertEqual(calls, [])
+        for _ in range(2):
+            self.assertEqual(genre(ids["Untagged"]).get_json()["genre"], "Electro")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(genre("t_nothing").status_code, 404)
+
     # -- status / auth ---------------------------------------------------
     def test_status_no_auth(self):
         body = self.client.get("/api/status", base_url=self.base).get_json()

@@ -1,11 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { api } from "../api";
+import { presetForGenre } from "../genreLogic";
 import { createSoundEngine, soundSupported } from "../sound";
 import { fadeGain, parseSettings, setValues, withOwn } from "../soundLogic";
 import type { SoundSettings } from "../soundLogic";
 import { PRESETS } from "../soundPresets";
 
 const KEY = "songfetch-sound";
+const GENRES_KEY = "songfetch-genres";
+
+/** Genres already looked up, by track ID, so saved songs keep theirs offline. */
+function readGenres(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(GENRES_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** The track's genre; "" when it has none, null while unknown. */
+function useGenre(trackId: string | undefined, wanted: boolean): string | null {
+  const [found, setFound] = useState<string | null>(null);
+  useEffect(() => {
+    if (!trackId || !wanted) return;
+    const known = readGenres()[trackId];
+    if (known !== undefined) {
+      setFound(known);
+      return;
+    }
+    let stale = false;
+    api.genre(trackId).then(
+      ({ genre }) => {
+        if (stale) return;
+        setFound(genre);
+        if (!genre) return;
+        try {
+          localStorage.setItem(GENRES_KEY, JSON.stringify({ ...readGenres(), [trackId]: genre }));
+        } catch {
+          // Private mode or full storage: looked up again next time.
+        }
+      },
+      () => {
+        if (!stale) setFound("");
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [trackId, wanted]);
+  return found;
+}
 
 function read(): SoundSettings {
   try {
@@ -17,11 +62,17 @@ function read(): SoundSettings {
 
 /** Equalizer, 8D and song fades. Saved on this device only: speakers and
  * headphones differ from device to device. */
-export function useSound(audioRef: RefObject<HTMLAudioElement | null>, playing: boolean) {
+export function useSound(
+  audioRef: RefObject<HTMLAudioElement | null>,
+  playing: boolean,
+  trackId?: string,
+) {
   const [settings, setSettings] = useState(read);
   const [problem, setProblem] = useState("");
   const engine = useRef<ReturnType<typeof createSoundEngine> | null>(null);
-  const preset = PRESETS.find((p) => p.key === settings.preset) ?? PRESETS[0];
+  const genre = useGenre(trackId, settings.auto && settings.on);
+  const key = (settings.auto && genre && presetForGenre(genre)) || settings.preset;
+  const preset = PRESETS.find((p) => p.key === key) ?? PRESETS[0];
   const sound = withOwn(preset, settings.own[preset.key]);
 
   const change = useCallback((next: (current: SoundSettings) => SoundSettings) => {
@@ -76,6 +127,7 @@ export function useSound(audioRef: RefObject<HTMLAudioElement | null>, playing: 
     settings,
     preset,
     sound,
+    genre,
     supported,
     problem,
     changed: Boolean(settings.own[preset.key]),
