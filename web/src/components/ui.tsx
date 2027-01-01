@@ -21,10 +21,12 @@ export function Modal({
   title,
   close,
   children,
+  wide = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const label = useId();
@@ -46,7 +48,7 @@ export function Modal({
       onClick={(e) => {
         if (e.currentTarget === e.target) close();
       }}
-      className="m-auto max-h-[90dvh] w-[calc(100%-32px)] max-w-[480px] overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink sm:p-6"
+      className={`${wide ? "max-w-[948px]" : "max-w-[480px]"} m-auto max-h-[90dvh] w-[calc(100%-32px)] overflow-auto rounded-2xl border border-line bg-panel p-5 text-ink sm:p-6`}
     >
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 id={label} className="font-display text-xl font-extrabold">

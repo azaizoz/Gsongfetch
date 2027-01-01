@@ -1,47 +1,62 @@
-import { useRef } from "react";
 import type { SoundControls } from "../hooks/useSound";
-import { BANDS, FADES, PARAM_GROUPS, pullBands } from "../soundLogic";
+import { FADES, PARAM_GROUPS } from "../soundLogic";
 import type { Param } from "../soundLogic";
 import { PRESETS } from "../soundPresets";
-import { field, outline, solid } from "../styles";
+import { field, iconButton } from "../styles";
+import { EqCurve } from "./EqCurve";
+import { Icon } from "./Icon";
 import { Modal } from "./ui";
 
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`);
 
 export function SoundSettings({ controls, close }: { controls: SoundControls; close: () => void }) {
   const { settings, sound } = controls;
-  // The bands as they were when a drag started, so neighbours follow it.
-  const grab = useRef<number[] | null>(null);
-  const release = () => {
-    grab.current = null;
-  };
 
   const chip = (label: string, pressed: boolean, run: () => void) => (
-    <button key={label} aria-pressed={pressed} className={pressed ? solid : outline} onClick={run}>
+    <button
+      key={label}
+      aria-pressed={pressed}
+      className={`min-h-9 rounded-full px-4 text-sm font-semibold transition ${
+        pressed ? "bg-lime text-[#0a0a0d]" : "bg-white/10 text-ink hover:bg-white/20"
+      }`}
+      onClick={run}
+    >
       {label}
     </button>
   );
 
-  const slider = ({ key, label, min, max, step, unit }: Param) => (
-    <label key={key} className="grid grid-cols-[7rem_1fr_4rem] items-center gap-2 text-sm">
-      <span className="text-muted">{label}</span>
-      <input
-        type="range"
-        className="h-6 min-w-0"
-        min={min}
-        max={max}
-        step={step}
-        value={sound[key]}
-        onChange={(e) => controls.set({ [key]: +e.target.value })}
-      />
-      <span className="text-right tabular-nums">
-        {min < 0 ? signed(sound[key]) : sound[key]} {unit}
-      </span>
-    </label>
-  );
+  // Filled from zero for a control that goes both ways, else from the left.
+  const slider = ({ key, label, min, max, step, unit }: Param) => {
+    const place = (value: number) => ((value - min) / (max - min)) * 100;
+    const zero = place(min < 0 ? 0 : min);
+    const at = place(sound[key]);
+    return (
+      <label key={key} className="grid h-8 grid-cols-[7rem_1fr_3.75rem] items-center gap-2 text-[13px]">
+        <span className="text-white/75">{label}</span>
+        <input
+          type="range"
+          className="sound-range min-w-0"
+          style={{ "--from": `${Math.min(zero, at)}%`, "--to": `${Math.max(zero, at)}%` } as React.CSSProperties}
+          min={min}
+          max={max}
+          step={step}
+          value={sound[key]}
+          onChange={(e) => controls.set({ [key]: +e.target.value })}
+        />
+        <span className="text-right text-xs tabular-nums">
+          {min < 0 ? signed(sound[key]) : sound[key]} {unit}
+        </span>
+      </label>
+    );
+  };
+
+  const turnTo = (by: number) => {
+    const here = PRESETS.indexOf(controls.preset);
+    controls.update({ preset: PRESETS[(here + by + PRESETS.length) % PRESETS.length].key, on: true });
+  };
 
   return (
-    <Modal title="Sound" close={close}>
+    <Modal title="Equalizer" close={close} wide>
       <div className="space-y-4">
         {!controls.supported && (
           <p className="rounded-xl border border-line px-3 py-2 text-sm text-muted">
@@ -52,35 +67,13 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
 
         {controls.supported && (
           <>
-            <div className="flex flex-wrap gap-2">
-              {chip(settings.on ? "Equalizer on" : "Equalizer off", settings.on, () =>
-                controls.update({ on: !settings.on }))}
-              {chip("8D", settings.eight, () => controls.update({ eight: !settings.eight }))}
-              {controls.changed && (
-                <button className={outline} onClick={controls.reset}>
-                  Back to the preset
-                </button>
-              )}
-            </div>
-            {settings.eight && (
-              <label className="flex items-center gap-2 text-sm">
-                <span className="text-muted">8D, for headphones</span>
-                <input
-                  type="range"
-                  className="h-6 min-w-0 flex-1"
-                  min="4"
-                  max="20"
-                  step="1"
-                  value={settings.turn}
-                  onChange={(e) => controls.update({ turn: +e.target.value })}
-                />
-                <span className="tabular-nums">{settings.turn} s a turn</span>
-              </label>
-            )}
-            <label className="block text-sm">
-              <span className="mb-1 block font-bold">Preset</span>
+            <div className="flex items-center gap-1">
+              <button className={iconButton} aria-label="Previous preset" onClick={() => turnTo(-1)}>
+                <Icon name="prev" />
+              </button>
               <select
-                className={field}
+                aria-label="Preset"
+                className={`${field} min-w-0 flex-1 font-display font-bold`}
                 value={controls.preset.key}
                 onChange={(e) => controls.update({ preset: e.target.value, on: true })}
               >
@@ -90,40 +83,43 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
                   </option>
                 ))}
               </select>
-            </label>
+              <button className={iconButton} aria-label="Next preset" onClick={() => turnTo(1)}>
+                <Icon name="next" />
+              </button>
+            </div>
 
-            <div className={`space-y-4 ${settings.on ? "" : "opacity-50"}`}>
-              <div className="grid grid-cols-10 text-center text-xs tabular-nums">
-                {BANDS.map((frequency, i) => {
-                  const label = frequency >= 1000 ? `${Math.floor(frequency / 1000)}k` : `${frequency}`;
-                  return (
-                    <label key={frequency} className="flex flex-col items-center gap-1">
-                      <span>{signed(sound.eq[i])}</span>
-                      <input
-                        type="range"
-                        aria-label={`${label} Hz`}
-                        className="h-36 w-6 touch-none [direction:rtl] [writing-mode:vertical-lr]"
-                        min="-12"
-                        max="12"
-                        step="0.5"
-                        value={sound.eq[i]}
-                        onChange={(e) => {
-                          grab.current ??= [...sound.eq];
-                          controls.set(pullBands(grab.current, i, +e.target.value));
-                        }}
-                        onPointerUp={release}
-                        onPointerCancel={release}
-                        onKeyUp={release}
-                        onBlur={release}
-                      />
-                      <span className="text-muted">{label}</span>
-                    </label>
-                  );
-                })}
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {chip("On", settings.on, () => controls.update({ on: true }))}
+              {chip("Off", !settings.on, () => controls.update({ on: false }))}
+              <span className="w-2" />
+              {chip("8D", settings.eight, () => controls.update({ eight: !settings.eight }))}
+              {settings.eight && (
+                <label className="flex min-w-48 flex-1 items-center gap-3 text-xs text-white/70">
+                  {/* Further right goes round faster: 20 s a turn down to 4 s. */}
+                  <input
+                    type="range"
+                    aria-label="8D speed"
+                    aria-valuetext={`${settings.turn} seconds a turn`}
+                    className="sound-range min-w-0 flex-1"
+                    style={{ "--from": "0%", "--to": `${((20 - settings.turn) / 16) * 100}%` } as React.CSSProperties}
+                    min="4"
+                    max="20"
+                    step="1"
+                    value={24 - settings.turn}
+                    onChange={(e) => controls.update({ turn: 24 - +e.target.value })}
+                  />
+                  <span className="whitespace-nowrap tabular-nums">{settings.turn} s a turn</span>
+                </label>
+              )}
+              {controls.changed && <span className="ml-auto">{chip("Back to the preset", false, controls.reset)}</span>}
+            </div>
+
+            <EqCurve bands={sound.eq} on={settings.on} set={controls.set} />
+
+            <div className="grid gap-x-9 gap-y-4 md:grid-cols-2">
               {PARAM_GROUPS.map((group) => (
-                <fieldset key={group.title} className="space-y-1">
-                  <legend className="mb-1 font-display text-base font-extrabold text-ink">{group.title}</legend>
+                <fieldset key={group.title} className={settings.on ? "" : "sound-off"}>
+                  <legend className="mb-2 font-display text-lg font-extrabold text-lime">{group.title}</legend>
                   {group.params.map(slider)}
                 </fieldset>
               ))}
@@ -132,17 +128,16 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
         )}
 
         <div>
-          <span className="mb-1 block text-sm font-bold">Fade between songs</span>
+          <span className="mb-2 block font-display text-lg font-extrabold text-lime">Fade between songs</span>
           <div className="flex flex-wrap gap-2">
             {FADES.map((seconds) =>
               chip(seconds ? `${seconds} s` : "None", settings.fade === seconds, () =>
                 controls.update({ fade: seconds })))}
           </div>
-          <p className="mt-1 text-sm text-muted">
-            How long a song takes to fade out and the next one to fade in.
+          <p className="mt-2 text-[13px] text-white/55">
+            How long a song takes to fade out and the next one to fade in. Sound settings are saved on this device.
           </p>
         </div>
-        <p className="text-sm text-muted">Sound settings are saved on this device.</p>
       </div>
     </Modal>
   );

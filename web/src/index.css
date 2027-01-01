@@ -62,6 +62,33 @@
   input[type='range'] { accent-color: var(--color-lime); cursor: pointer; }
   dialog::backdrop { background: #060706c9; }
 
+  /* Radio Stills' sliders: a thin line, lit between --from and --to, and a
+     white dot. */
+  input[type='range'].sound-range {
+    --ink: var(--color-lime);
+    appearance: none;
+    height: 1.5rem;
+    background: linear-gradient(to right, #ffffff24 var(--from), var(--ink) var(--from), var(--ink) var(--to), #ffffff24 var(--to))
+      center / 100% 5px no-repeat;
+    border-radius: 3px;
+  }
+  .sound-off input[type='range'].sound-range { --ink: #737373; }
+  .sound-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  .sound-range::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+  }
+  .sound-range:hover::-webkit-slider-thumb { transform: scale(1.3); }
+
   :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;
