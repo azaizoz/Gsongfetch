@@ -55,6 +55,8 @@ export const FADES = [0, 2, 4, 6, 10]; // seconds
 export type SoundSettings = {
   on: boolean;
   eight: boolean;
+  /** Take the preset from the song's genre, `preset` when none fits. */
+  auto: boolean;
   turn: number; // seconds for one 8D round
   fade: number;
   preset: string;
@@ -65,6 +67,7 @@ export type SoundSettings = {
 export const DEFAULT_SETTINGS: SoundSettings = {
   on: false,
   eight: false,
+  auto: true,
   turn: 9,
   fade: 0,
   preset: "flat",
@@ -104,6 +107,7 @@ export function parseSettings(raw: string | null): SoundSettings {
   return {
     on: data.on === true,
     eight: data.eight === true,
+    auto: data.auto !== false,
     turn: typeof data.turn === "number" ? clamp(data.turn, 4, 20) : DEFAULT_SETTINGS.turn,
     fade: FADES.includes(data.fade as number) ? (data.fade as number) : 0,
     preset: typeof data.preset === "string" ? data.preset : DEFAULT_SETTINGS.preset,
@@ -125,17 +129,17 @@ export function withOwn(preset: Sound, own: Record<string, number> = {}): Sound 
  * is forgotten. Moving a control also switches the equalizer on. */
 export function setValues(
   settings: SoundSettings,
-  preset: Sound,
+  preset: Sound & { key: string },
   values: Record<string, number>,
 ): SoundSettings {
-  const mine = { ...settings.own[settings.preset] };
+  const mine = { ...settings.own[preset.key] };
   for (const [key, value] of Object.entries(values)) {
     const was = key.startsWith("eq") ? preset.eq[Number(key.slice(2))] : preset[key as ParamKey];
     if (value === was) delete mine[key];
     else mine[key] = value;
   }
-  const own = { ...settings.own, [settings.preset]: mine };
-  if (!Object.keys(mine).length) delete own[settings.preset];
+  const own = { ...settings.own, [preset.key]: mine };
+  if (!Object.keys(mine).length) delete own[preset.key];
   return { ...settings, on: true, own };
 }
 

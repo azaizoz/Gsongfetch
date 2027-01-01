@@ -40,6 +40,7 @@ from werkzeug.security import check_password_hash
 
 from .jobs import (JobError, JobManager, validate_album_input,
                    validate_song_id_input, validate_song_search_input)
+from .genre import GenreFinder
 from .library import MIMETYPES, scan_library, scan_songs
 from .playlists import PlaylistError, PlaylistManager
 from .review import ReviewError, ReviewManager
@@ -151,6 +152,7 @@ def create_app(overrides=None):
     app.extensions["songfetch_yt_import"] = yt_import
     artist = ArtistManager(jobs)
     app.extensions["songfetch_artist"] = artist
+    genres = GenreFinder(cfg["DATA_DIR"], jobs.deezer)
     discover = DiscoverManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"],
                                search_fn=cfg.get("DISCOVER_SEARCH_FN"))
     app.extensions["songfetch_discover"] = discover
@@ -293,6 +295,17 @@ def create_app(overrides=None):
                                                     "application/octet-stream"))
         response.headers["Cache-Control"] = "private, max-age=3600"
         return response
+
+    @app.get("/api/genre/<track_id>")
+    def genre(track_id):
+        denied = require_auth()
+        if denied:
+            return denied
+        albums, _featured, _index = scan_library(cfg["MUSIC_DIR"])
+        for album in albums:
+            if any(track["id"] == track_id for track in album["tracks"]):
+                return jsonify(genre=genres.find(album))
+        return error("not found", 404)
 
     @app.get("/api/cover/<item_id>")
     def cover(item_id):

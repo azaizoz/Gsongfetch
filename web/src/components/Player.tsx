@@ -13,7 +13,7 @@ export function Player({ player }: { player: PlayerState }) {
   const [full, setFull] = useState(false);
   const { queue, track, playing, position, duration } = player;
   const [soundOpen, setSoundOpen] = useState(false);
-  const sound = useSound(player.audioRef, playing);
+  const sound = useSound(player.audioRef, playing, track?.id);
   const soundActive = sound.settings.on || sound.settings.eight;
   const openSound = () => {
     setFull(false);

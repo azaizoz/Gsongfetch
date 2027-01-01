@@ -168,6 +168,8 @@ async function request<T>(
 }
 
 export const api = {
+  genre: (trackId: string) =>
+    request<{ genre: string }>(`/api/genre/${encodeURIComponent(trackId)}`),
   // Hard bound 15s; App applies a 3s soft bound for the UI and keeps
   // listening, so a late "session invalid" answer still reaches login.
   status: () => request<StatusResponse>("/api/status", {}, 15000),

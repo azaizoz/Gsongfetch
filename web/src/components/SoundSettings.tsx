@@ -7,6 +7,8 @@ import { EqCurve } from "./EqCurve";
 import { Icon } from "./Icon";
 import { Modal } from "./ui";
 
+const GROUPS = [...new Set(PRESETS.map((p) => p.group).filter(Boolean))];
+
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`);
 
 export function SoundSettings({ controls, close }: { controls: SoundControls; close: () => void }) {
@@ -52,7 +54,8 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
 
   const turnTo = (by: number) => {
     const here = PRESETS.indexOf(controls.preset);
-    controls.update({ preset: PRESETS[(here + by + PRESETS.length) % PRESETS.length].key, on: true });
+    const next = PRESETS[(here + by + PRESETS.length) % PRESETS.length].key;
+    controls.update({ preset: next, auto: false, on: true });
   };
 
   return (
@@ -75,12 +78,17 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
                 aria-label="Preset"
                 className={`${field} min-w-0 flex-1 font-display font-bold`}
                 value={controls.preset.key}
-                onChange={(e) => controls.update({ preset: e.target.value, on: true })}
+                onChange={(e) => controls.update({ preset: e.target.value, auto: false, on: true })}
               >
-                {PRESETS.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                  </option>
+                <option value={PRESETS[0].key}>{PRESETS[0].name}</option>
+                {GROUPS.map((group) => (
+                  <optgroup key={group} label={group}>
+                    {PRESETS.filter((p) => p.group === group).map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
               <button className={iconButton} aria-label="Next preset" onClick={() => turnTo(1)}>
@@ -92,6 +100,9 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
               {chip("On", settings.on, () => controls.update({ on: true }))}
               {chip("Off", !settings.on, () => controls.update({ on: false }))}
               <span className="w-2" />
+              {chip("Auto", settings.auto, () =>
+                // Switched off, the preset now playing stays.
+                controls.update({ auto: !settings.auto, preset: controls.preset.key, on: true }))}
               {chip("8D", settings.eight, () => controls.update({ eight: !settings.eight }))}
               {settings.eight && (
                 <label className="flex min-w-48 flex-1 items-center gap-3 text-xs text-white/70">
@@ -113,6 +124,12 @@ export function SoundSettings({ controls, close }: { controls: SoundControls; cl
               )}
               {controls.changed && <span className="ml-auto">{chip("Back to the preset", false, controls.reset)}</span>}
             </div>
+
+            {settings.auto && settings.on && controls.genre !== null && (
+              <p className="text-[13px] text-white/55">
+                {controls.genre ? `Genre: ${controls.genre}` : "No genre found for this song."}
+              </p>
+            )}
 
             <EqCurve bands={sound.eq} on={settings.on} set={controls.set} />
 
