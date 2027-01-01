@@ -258,11 +258,30 @@ Full setup, configuration, endpoints and behaviour notes live in
 > Never expose the app to the public internet and never use Tailscale
 > Funnel. It binds `127.0.0.1` on purpose; Tailscale Serve is the door.
 
+### Linux desktop app
+
+The same app in its own window, with a menu entry, no browser or Tailscale
+needed. It needs GTK 4 and WebKitGTK 6.0 for Python on top of the above:
+
+```bash
+sudo dnf install python3-gobject gtk4 webkitgtk6.0        # Fedora
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0   # Debian/Ubuntu
+./linux/install.sh      # builds, asks for a password once, adds the menu entry
+```
+
+The app starts the server when it is not already running and stops it when you
+close the window, unless a download is still going. It uses the same data
+folder and settings as the web app. Server output goes to
+`~/.local/state/songfetch/server.log`. The menu entry points at this checkout,
+so rerun `install.sh` after moving it; `./linux/install.sh --uninstall` removes
+the entry.
+
 ## 🔐 Security model
 
 - **Single user, password login.** Hash + session secret come from an
   environment file (`chmod 600`), never from code or git.
-- **Cookies** are `HttpOnly`, `Secure`, `SameSite=Lax`; POSTs need a CSRF
+- **Cookies** are `HttpOnly`, `Secure` (except for plain HTTP on the PC itself,
+  which the desktop app uses), `SameSite=Lax`; POSTs need a CSRF
   token; login is rate-limited (5/min/IP) and the counter resets on success.
 - **Strict CSP** and security headers; the only external images allowed are
   Deezer cover hosts for previews. Fonts are self-hosted.

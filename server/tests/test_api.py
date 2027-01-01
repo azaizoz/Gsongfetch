@@ -98,6 +98,19 @@ class ApiTest(unittest.TestCase):
         body = self.client.get("/api/status", base_url=self.base).get_json()
         self.assertTrue(body["authenticated"])
 
+    def test_cookies_secure_except_plain_http_loopback(self):
+        def cookies(base):
+            client = self.app.test_client()
+            response = client.post("/api/login", base_url=base,
+                                   json={"password": "correct horse"})
+            return response.headers.getlist("Set-Cookie")
+
+        for cookie in cookies("http://127.0.0.1:8770"):
+            self.assertNotIn("Secure", cookie)
+        # Tailscale Serve reaches the server over plain HTTP.
+        for cookie in cookies("http://pc.example.ts.net"):
+            self.assertIn("Secure", cookie)
+
     def test_login_rate_limit(self):
         for _ in range(5):
             self.assertEqual(self.login("nope").status_code, 401)
