@@ -35,6 +35,11 @@
 }
 @import 'tailwindcss';
 
+/* The app is always dark: native controls (the preset list) must be too. */
+:root {
+  color-scheme: dark;
+}
+
 @theme {
   --font-sans: 'DM Sans', sans-serif;
   --font-display: 'Manrope', sans-serif;

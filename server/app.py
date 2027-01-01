@@ -35,6 +35,7 @@ import time
 from datetime import timedelta
 
 from flask import Flask, jsonify, request, send_file, send_from_directory, session
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
 from .jobs import (JobError, JobManager, validate_album_input,
@@ -103,6 +104,19 @@ def _config(overrides=None):
     return cfg
 
 
+def _secure_cookies():
+    """False only for a browser on this machine talking plain HTTP to the
+    server itself (the desktop app): WebKit drops Secure cookies there.
+    Tailscale Serve keeps the tailnet name in Host, so it stays Secure."""
+    return (request.is_secure
+            or request.host.partition(":")[0] not in ("127.0.0.1", "localhost"))
+
+
+class _SessionInterface(SecureCookieSessionInterface):
+    def get_cookie_secure(self, app):
+        return _secure_cookies()
+
+
 def create_app(overrides=None):
     cfg = _config(overrides)
     app = Flask(__name__)
@@ -110,12 +124,12 @@ def create_app(overrides=None):
         SECRET_KEY=cfg["SESSION_SECRET"] or secrets.token_hex(32),
         SESSION_COOKIE_NAME="songfetch_session",
         SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SECURE=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_PATH="/",
         PERMANENT_SESSION_LIFETIME=timedelta(days=30),
         MAX_CONTENT_LENGTH=64 * 1024,
     )
+    app.session_interface = _SessionInterface()
     app.extensions["songfetch"] = cfg
     jobs = JobManager(cfg["DATA_DIR"], cfg["MUSIC_DIR"],
                       lookup_fn=cfg.get("LOOKUP_FN"),
@@ -169,7 +183,7 @@ def create_app(overrides=None):
         return token
 
     def set_csrf_cookie(response, token):
-        response.set_cookie("csrf_token", token, httponly=False, secure=True,
+        response.set_cookie("csrf_token", token, httponly=False, secure=_secure_cookies(),
                             samesite="Lax", path="/",
                             max_age=30 * 24 * 3600)
         return response
