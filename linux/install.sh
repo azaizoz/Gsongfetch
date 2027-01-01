@@ -5,10 +5,19 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
 SHARE="${XDG_DATA_HOME:-$HOME/.local/share}"
 ENTRY="$SHARE/applications/io.github.gsongfetch.desktop"
-ICON="$SHARE/icons/hicolor/512x512/apps/songfetch.png"
+ICON="$SHARE/icons/hicolor/scalable/apps/songfetch.svg"
+
+# An icon theme cache that predates the icon hides it from GTK.
+refresh_icons() {
+  [ -f "$SHARE/icons/hicolor/icon-theme.cache" ] || return 0
+  touch "$SHARE/icons/hicolor"
+  command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -f -t "$SHARE/icons/hicolor"
+  return 0
+}
 
 if [ "$1" = --uninstall ]; then
   rm -f "$ENTRY" "$ICON"
+  refresh_icons
   echo "removed the menu entry; your music and settings are untouched"
   exit 0
 fi
@@ -31,7 +40,8 @@ if ! grep -q '^SONGFETCH_PASSWORD_HASH=' "$HOME/.config/songfetch/env" 2>/dev/nu
 fi
 
 mkdir -p "$(dirname "$ENTRY")" "$(dirname "$ICON")"
-cp web/public/icons/icon-512.png "$ICON"
+cp linux/songfetch.svg "$ICON"
+refresh_icons
 # Quoted so that a checkout path with spaces still launches.
 cat > "$ENTRY" <<ENTRY_END
 [Desktop Entry]
