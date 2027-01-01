@@ -11,6 +11,7 @@ import { useReview } from "./hooks/useReview";
 import { Add } from "./components/Add";
 import { AllMusic } from "./components/AllMusic";
 import { AlbumPage } from "./components/AlbumPage";
+import { BlockNotice } from "./components/BlockNotice";
 import { Discover } from "./components/Discover";
 import { Downloads } from "./components/Downloads";
 import { Icon } from "./components/Icon";
@@ -486,6 +487,9 @@ export default function App() {
                 </button>
               )}
             </div>
+          )}
+          {online && (
+            <BlockNotice jobs={jobs.jobs} reload={jobs.reload} notify={notify} />
           )}
           {view === "Offline" ? (
             <Offline

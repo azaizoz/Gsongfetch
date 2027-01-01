@@ -77,6 +77,18 @@ the public internet.
 > Downloading from YouTube is against its terms of service, and most music
 > is under copyright. What you do with this is up to you.
 
+## 🚧 When YouTube blocks downloads
+
+YouTube limits how much one visitor downloads (about 300 videos an hour as a
+guest, 2000 signed in) and sometimes asks to confirm you are not a bot. The
+download then pauses, the app shows why and when to resume, and it can send a
+system notification while it is open.
+
+To add cookies: sign in to YouTube with a spare account in a private window,
+open `youtube.com/robots.txt` in that tab, export the cookies in Netscape
+format, close the window, and save the file as `data/cookies.txt`. YouTube can
+ban an account used this way, and the file must stay private.
+
 ## 📸 Screenshots
 
 <p align="center">

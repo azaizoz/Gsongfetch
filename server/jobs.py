@@ -27,7 +27,9 @@ The worker runs ./run.sh NN per batch (never a shell, never user input
 in a path or command). If a manual run holds data/run.lock the job
 waits in state "busy". Exit code 75 (YouTube kept refusing; run.sh
 already retried internally with 20-minute waits) -> "paused", retry
-reruns the same batch. wishlist.py skips songs any batch already
+reruns the same batch. Exit code 76 (YouTube asks to sign in, waiting
+will not help) pauses the same way. data/block.json says what was
+refused; it is kept on the job as "block". wishlist.py skips songs any batch already
 queued, so a duplicate request is refused instead of re-batched.
 """
 import fcntl
@@ -43,13 +45,25 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import songkeys
 from .library import scan_songs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTIVE_STATES = ("queued", "running", "busy")
+BLOCK_KINDS = ("bot", "rate", "forbidden", "unknown")
+RATE_LIMIT_MINUTES = 60   # yt-dlp: YouTube's rate limit lasts up to an hour
+BLOCK_NOTES = {
+    "bot": "YouTube asks to confirm you are not a bot. Add your cookies, "
+           "then press Retry.",
+    "rate": "YouTube's hourly limit was reached. Wait about an hour, then "
+            "press Retry.",
+    "forbidden": "YouTube refused the downloads (403). Update yt-dlp with "
+                 "./setup.sh, then press Retry.",
+    "unknown": "Several downloads failed in a row. Check your connection, "
+               "then press Retry.",
+}
 BATCH_RE = re.compile(r"^\d{2,}$")
 # Single-song Deezer calls are bounded: one attempt, short timeout,
 # capped body, fixed host. (The album lookup keeps wishlist's own
@@ -898,6 +912,7 @@ class JobManager:
                                     "can be retried")
             job["state"] = "queued"
             job["error"] = None
+            job["block"] = None
             job["finishedAt"] = None
             if job.get("kind") == "artist":
                 job["pauseRequested"] = False
@@ -1066,6 +1081,12 @@ class JobManager:
             "done_with_errors"
             if job["state"] == "done" and view["hasErrors"]
             else job["state"])
+        block = None
+        if job["state"] == "paused":
+            block = job.get("block")
+        elif job["state"] == "running" and self._waiting(job):
+            block = self._read_block()
+        view["block"] = self._block_view(block, job["state"])
         view["note"] = self._note(job, progress["error"])
         if job.get("kind") == "artist":
             view["batchCount"] = len(job["batches"])
@@ -1090,18 +1111,48 @@ class JobManager:
             return ("Waiting: another download (started by hand) is "
                     "running on your home PC.")
         if job["state"] == "paused":
-            return ("Paused: YouTube kept refusing requests. Songs already "
-                    "downloaded are kept; press Retry to continue the "
-                    "same batch.")
+            kind = (job.get("block") or {}).get("kind", "unknown")
+            return ("Paused: %s Songs already downloaded are kept."
+                    % BLOCK_NOTES.get(kind, BLOCK_NOTES["unknown"]))
         if job["state"] == "done" and error_count:
             return ("%d song(s) could not be downloaded. Press Retry "
                     "to fetch only the missing songs." % error_count)
         if job["state"] == "running":
-            tail = self._log_tail(job["id"], lines=5)
-            if "waiting 20 minutes" in tail:
+            if self._waiting(job):
                 return ("YouTube is refusing requests; waiting before "
                         "trying again (this can take a while).")
         return None
+
+    def _waiting(self, job):
+        """run.sh is sitting out one of its 20-minute pauses."""
+        return "waiting 20 minutes" in self._log_tail(job["id"], lines=5)
+
+    def _read_block(self):
+        """What get.py last saw YouTube refuse, or None."""
+        try:
+            with open(os.path.join(self.data_dir, "block.json"),
+                      encoding="utf8") as handle:
+                block = json.load(handle)
+            kind, when = block["kind"], block["when"]
+            datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ")
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return {"kind": kind if kind in BLOCK_KINDS else "unknown",
+                "when": when}
+
+    def _block_view(self, block, state):
+        if not block:
+            return None
+        retry_at = None
+        if block["kind"] == "rate":
+            when = datetime.strptime(block["when"], "%Y-%m-%dT%H:%M:%SZ")
+            retry_at = (when + timedelta(minutes=RATE_LIMIT_MINUTES)
+                        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cookies = os.path.join(os.path.abspath(self.data_dir), "cookies.txt")
+        return {"kind": block["kind"], "when": block["when"],
+                "retryAt": retry_at, "waiting": state == "running",
+                "cookiesPath": cookies,
+                "hasCookies": os.path.exists(cookies)}
 
     def _log_tail(self, job_id, lines=20):
         path = os.path.join(self.logs_dir, job_id + ".log")
@@ -1202,8 +1253,9 @@ class JobManager:
                 return
             self._update(job, state="running")
             code = self._runner(job, batch)
-            if code == 75:
+            if code in (75, 76):
                 self._update(job, state="paused", finishedAt=_now(),
+                             block=self._read_block(),
                              error="YouTube kept refusing requests.")
                 return
             if code != 0:
