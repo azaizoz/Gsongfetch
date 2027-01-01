@@ -24,7 +24,7 @@
  *   too, so Range playback is untouched; offline playback uses
  *   IndexedDB blobs instead.
  */
-const CACHE_VERSION = "v9";
+const CACHE_VERSION = "v10";
 const SHELL_CACHE = `songfetch-shell-${CACHE_VERSION}`;
 
 const PRECACHE = [
@@ -32,6 +32,7 @@ const PRECACHE = [
   "/index.html",
   "/manifest.webmanifest",
   "/favicon.png",
+  "/eq-worklet.js",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",
@@ -111,6 +112,7 @@ function isStaticAsset(url) {
     url.pathname.startsWith("/fonts/") ||
     url.pathname.startsWith("/icons/") ||
     url.pathname === "/favicon.png" ||
+    url.pathname === "/eq-worklet.js" ||
     url.pathname === "/manifest.webmanifest"
   );
 }

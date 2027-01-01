@@ -2,14 +2,23 @@ import { useState } from "react";
 import { formatTime } from "../api";
 import type { Player as PlayerState } from "../hooks/usePlayer";
 import { AlbumArt } from "./Art";
+import { useSound } from "../hooks/useSound";
 import { Icon } from "./Icon";
 import type { Glyph } from "./Icon";
+import { SoundSettings } from "./SoundSettings";
 import { Modal } from "./ui";
 import { iconButton } from "../styles";
 
 export function Player({ player }: { player: PlayerState }) {
   const [full, setFull] = useState(false);
   const { queue, track, playing, position, duration } = player;
+  const [soundOpen, setSoundOpen] = useState(false);
+  const sound = useSound(player.audioRef, playing);
+  const soundActive = sound.settings.on || sound.settings.eight;
+  const openSound = () => {
+    setFull(false);
+    setSoundOpen(true);
+  };
 
   const control = (
     name: Glyph,
@@ -128,6 +137,9 @@ export function Player({ player }: { player: PlayerState }) {
             </div>
             <div className="flex items-center justify-end md:gap-2">
               <span className="hidden md:block">
+                {control("sliders", "Sound settings", openSound, soundActive)}
+              </span>
+              <span className="hidden md:block">
                 {control(
                   player.muted ? "mute" : "volume",
                   player.muted ? "Unmute" : "Mute",
@@ -168,6 +180,16 @@ export function Player({ player }: { player: PlayerState }) {
             {repeatControl}
           </div>
           <div className="mt-4 space-y-2">
+            <button
+              onClick={openSound}
+              className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 text-left"
+            >
+              <span className="min-w-0">
+                <span className="block text-sm font-bold">Sound</span>
+                <span className="block text-sm text-muted">Equalizer, presets, 8D and song fades.</span>
+              </span>
+              <Icon name="sliders" size={18} />
+            </button>
             {toggleRow(
               "Shuffle",
               "Songs play in random order, without repeating until all have played.",
@@ -193,6 +215,7 @@ export function Player({ player }: { player: PlayerState }) {
           </div>
         </Modal>
       )}
+      {soundOpen && <SoundSettings controls={sound} close={() => setSoundOpen(false)} />}
     </>
   );
 }
