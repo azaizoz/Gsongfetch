@@ -1,4 +1,5 @@
 const glyphs = {
+  sliders: "M5 4v6m0 4v6m-2-10h4M12 4v10m0 4v2m-2-6h4M19 4v2m0 4v10m-2-14h4",
   wave: "M2 12h3l3-7 4 14 4-14 3 7h3",
   library: "M4 5v14M9 5v14m5-13 5 12",
   download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
