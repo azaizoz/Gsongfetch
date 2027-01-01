@@ -7,6 +7,7 @@ import { BANDS, pullBands } from "../soundLogic";
 const HEIGHT = 214;
 const TOP = 30; // where the +12 dB end of the lines is
 const TALL = 150;
+const STEP = 10; // ms per spring step; Radio Stills uses 25
 
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`);
 const height = (db: number) => TOP + (TALL * (12 - db)) / 24;
@@ -22,6 +23,8 @@ function swing(target: number[], dots: number[], speed: number[]) {
   return { dots: dots.map((d, i) => d + next[i]), speed: next };
 }
 
+/** Moves the springs in fixed steps, so the motion is the same on any screen,
+ * and draws every frame between the last two steps. */
 function useSprings(target: number[], held: number | null) {
   const [dots, setDots] = useState(target);
   const state = useRef({ dots: target, speed: target.map(() => 0) });
@@ -29,23 +32,38 @@ function useSprings(target: number[], held: number | null) {
   useEffect(() => {
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const goal = key.split(",").map(Number);
-    const timer = setInterval(() => {
-      const now = state.current;
-      const step = swing(goal, now.dots, now.speed);
-      // The dot in the hand does not lag.
-      if (held !== null) {
-        step.dots[held] = goal[held];
-        step.speed[held] = 0;
+    let last = performance.now();
+    let owed = STEP; // move on the first frame
+    let before = state.current.dots;
+    let frame = requestAnimationFrame(function draw(time) {
+      // After a pause (hidden window) carry on, without racing to catch up.
+      owed += Math.min(Math.max(time - last, 0), 100);
+      last = time;
+      let done = still;
+      while (!done && owed >= STEP) {
+        owed -= STEP;
+        before = state.current.dots;
+        const step = swing(goal, before, state.current.speed);
+        // The dot in the hand does not lag.
+        if (held !== null) {
+          step.dots[held] = goal[held];
+          step.speed[held] = 0;
+        }
+        state.current = step;
+        done =
+          step.speed.every((v) => Math.abs(v) < 0.02) &&
+          step.dots.every((d, i) => Math.abs(goal[i] - d) < 0.05);
       }
-      const done =
-        still ||
-        (step.speed.every((v) => Math.abs(v) < 0.02) &&
-          step.dots.every((d, i) => Math.abs(goal[i] - d) < 0.05));
-      state.current = done ? { dots: goal, speed: goal.map(() => 0) } : step;
-      setDots(state.current.dots);
-      if (done) clearInterval(timer);
-    }, 25);
-    return () => clearInterval(timer);
+      if (done) {
+        state.current = { dots: goal, speed: goal.map(() => 0) };
+        setDots(goal);
+        return;
+      }
+      const part = owed / STEP;
+      setDots(state.current.dots.map((d, i) => (i === held ? d : before[i] + (d - before[i]) * part)));
+      frame = requestAnimationFrame(draw);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [key, held]);
   return dots;
 }
