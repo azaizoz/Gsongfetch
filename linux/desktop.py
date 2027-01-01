@@ -126,6 +126,9 @@ class App(Gtk.Application):
                 os.path.join(GLib.get_user_data_dir(), "songfetch"),
                 os.path.join(GLib.get_user_cache_dir(), "songfetch"))
             view.connect("decide-policy", self.decide_policy)
+            # Our own page may raise "downloads paused" notifications.
+            view.get_context().initialize_notification_permissions(
+                [WebKit.SecurityOrigin.new_for_uri(self.server.url)], [])
             view.load_uri(self.server.url + "/")
             window.set_child(view)
         window.present()

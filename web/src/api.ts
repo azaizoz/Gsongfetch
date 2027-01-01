@@ -443,7 +443,20 @@ export type JobTrack = {
   status: "waiting" | "downloaded" | "done" | "nomatch" | "error" | "review";
 };
 
+/** Why YouTube stopped a download. */
+export type Block = {
+  kind: "bot" | "rate" | "forbidden" | "unknown";
+  when: string;
+  /** Rate limits only: when resuming is likely to work. */
+  retryAt: string | null;
+  /** True while the home PC is still retrying by itself. */
+  waiting: boolean;
+  cookiesPath: string;
+  hasCookies: boolean;
+};
+
 export type Job = {
+  block?: Block | null;
   id: string;
   /** Absent on jobs saved before single songs existed (= album). */
   kind?: "album" | "song" | "import" | "artist";

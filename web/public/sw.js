@@ -24,7 +24,7 @@
  *   too, so Range playback is untouched; offline playback uses
  *   IndexedDB blobs instead.
  */
-const CACHE_VERSION = "v13";
+const CACHE_VERSION = "v14";
 const SHELL_CACHE = `songfetch-shell-${CACHE_VERSION}`;
 
 const PRECACHE = [
@@ -104,6 +104,18 @@ self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     void self.skipWaiting();
   }
+});
+
+// A tap on a "downloads paused" notification brings the app forward.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const [open] = await self.clients.matchAll({ type: "window" });
+      if (open) await open.focus();
+      else await self.clients.openWindow("/");
+    })(),
+  );
 });
 
 function isStaticAsset(url) {

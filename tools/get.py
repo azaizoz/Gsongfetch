@@ -11,6 +11,7 @@
 Stop and rerun whenever you like: finished songs are skipped.
 An upload is taken only if title and artist fit, the length is within 6 s and it is not a live / cover / remix version.
 Stops by itself after 5 errors in a row (exit code 75, YouTube is refusing) or under 5 GB free disk space.
+What YouTube refused is written to data/block.json. Exit code 76: it asks to sign in, so waiting will not help.
 """
 import json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,10 @@ COOKIES = os.path.join(DATA, 'cookies.txt')
 ADDED = os.path.join(DATA, 'added.jsonl')   # final path of every file `add` moves, append-only
 LOGIN = os.path.exists(COOKIES)
 WORKERS, PACE = (3, 5.5) if LOGIN else (1, 13.0)      # PACE = seconds between two video requests, all workers together
+BLOCK = os.path.join(DATA, 'block.json')
+REFUSALS = (('bot', r'not a bot'),
+            ('rate', r"rate.limited|HTTP Error 429|content isn.t available, try again later"),
+            ('forbidden', r'HTTP Error 403'))
 LAST, PACELOCK, LOCK, SLOT = [None], threading.Lock(), threading.Lock(), threading.local()
 GONE, KNOWN, COVERS = set(), {}, {}                   # unavailable uploads; song id -> hit from an album; album covers
 
@@ -33,6 +38,24 @@ GONE, KNOWN, COVERS = set(), {}, {}                   # unavailable uploads; son
 def yt(args, timeout):
     return subprocess.run([YTDLP, '--js-runtimes', 'node', '--ignore-config', '--no-warnings', '--socket-timeout', '20'] + args,
                           capture_output=True, text=True, timeout=timeout)
+
+
+class YtError(RuntimeError):
+    """yt-dlp failed; `kind` says how YouTube refused, read from the whole message before it is cut."""
+
+    def __init__(self, stderr):
+        super().__init__(stderr.strip()[-200:] or 'no file')
+        self.kind = next((k for k, pattern in REFUSALS if re.search(pattern, stderr, re.I)), 'unknown')
+
+
+def write_block(kinds, error):
+    """The most frequent known refusal among the last errors, for the web app."""
+    known = [k for k in kinds[-5:] if k != 'unknown']
+    kind = max(known, key=known.count) if known else 'unknown'
+    with open(BLOCK + '.tmp', 'w') as o:
+        json.dump(dict(kind=kind, when=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), error=error[:200]), o)
+    os.replace(BLOCK + '.tmp', BLOCK)
+    return kind
 
 
 def pace():
@@ -84,7 +107,7 @@ def find(t):
     for q in ('%s %s' % (t['artist'], plain(t)), '%s %s %s' % (t['artist'], plain(t), t['album'])):
         p = yt(['--flat-playlist', '-J', 'ytsearch8:' + q], 90)
         if p.returncode:
-            raise RuntimeError(p.stderr.strip()[-200:])
+            raise YtError(p.stderr)
         for n, e in enumerate(json.loads(p.stdout).get('entries') or []):
             h = fits(t, e, n)
             if h and (best is None or h[0] > best[0]):
@@ -113,7 +136,7 @@ def fetch(t, hit, d):
         if p.returncode == 0:
             break
     if p.returncode or not os.path.exists(out):
-        raise RuntimeError(p.stderr.strip()[-200:] or 'no file')
+        raise YtError(p.stderr)
     m = MP4(out)
     if abs(m.info.length - t['dur']) > 8:
         os.remove(out)
@@ -160,7 +183,7 @@ def get(nn, limit=None):
         KNOWN.update({i: tuple(h) for i, h in r['hits'].items()})
     todo = [t for t in load(os.path.join(BATCHES, nn + '.jsonl'))
             if t['id'] not in done and (t['id'] in KNOWN or not os.environ.get('KNOWN_ONLY'))][:limit]
-    state, it = dict(bad=0, stop=None), iter(todo)
+    state, it = dict(bad=0, stop=None, kinds=[]), iter(todo)
 
     def worker(slot):
         SLOT.n = slot
@@ -179,15 +202,18 @@ def get(nn, limit=None):
                     log(id=t['id'], batch=nn, song=song, st='ok', yt=hit[1], video=hit[2], channel=hit[3], off=hit[4] - t['dur'], file=path)
                 else:
                     log(id=t['id'], batch=nn, song=song, st='nomatch')
-                state['bad'] = 0
+                state['bad'], state['kinds'] = 0, []
                 print('ok ' if path else 'NO ', song, flush=True)
             except Exception as x:
                 state['bad'] += 1
                 bad = state['bad']
                 log(id=t['id'], batch=nn, song=song, st='error', why=str(x)[:200])
                 print('ERR', song, str(x)[:120], flush=True)
+                state['kinds'].append(getattr(x, 'kind', 'unknown'))
                 if bad >= 5:
-                    state['stop'] = ('5 errors in a row, stopped (YouTube may be refusing; try again later)', 75)
+                    kind = write_block(state['kinds'], str(x))
+                    state['stop'] = ('5 errors in a row, stopped (YouTube may be refusing: %s)' % kind,
+                                     76 if kind == 'bot' else 75)
                     return
                 time.sleep(20 * bad)
             time.sleep(random.uniform(0.5, 1.5))
