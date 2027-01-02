@@ -1,5 +1,5 @@
 """Phase 2 tests: preview, job queue, Downloads data. No network:
-the Deezer lookup and the run.sh runner are both faked.
+the Deezer lookup and the songfetch runner are both faked.
 """
 import fcntl
 import json

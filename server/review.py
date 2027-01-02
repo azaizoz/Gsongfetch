@@ -1,7 +1,7 @@
 """Phase 3: review doubtful downloads.
 
 Doubtful songs are the audio files under ``$SONGFETCH_DATA/review/<NN>/``
-that ``tools/get.py add`` moved there. Each item is joined, when the
+that ``songfetch add`` moved there. Each item is joined, when the
 records exist, with:
 
 - ``data/added.jsonl``   final path recorded by ``add`` (st=review)
@@ -65,7 +65,7 @@ def _norm(value):
 
 
 def safe(value):
-    """Same folder/file naming as tools/get.py safe()."""
+    """Same folder/file naming as songfetch's get.safe()."""
     return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(value or "")).strip(" .")[:100] or "_"
 
 

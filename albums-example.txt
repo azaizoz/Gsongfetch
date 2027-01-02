@@ -1,2 +1,0 @@
-# artist|album|year|genre
-Portishead|Dummy|1994|Trip Hop

@@ -15,7 +15,7 @@ persisted in jobs.json, so they survive a restart.
 
 PLAN-V2 Phase 2 adds single-song search/preview/jobs on the same queue:
 a picked Deezer track becomes a one-row batch in exactly the album row
-format, so run.sh/get.py (matching, sound check, Review, added.jsonl)
+format, so songfetch (matching, sound check, Review, added.jsonl)
 and the Phase 1 song-key owned check work unchanged. The client only
 ever sends a Deezer track ID; title/artist/album/cover are re-fetched
 server-side and treated as untrusted text.
@@ -23,9 +23,9 @@ server-side and treated as untrusted text.
 One job at a time, FIFO. Jobs live in $SONGFETCH_DATA/web/jobs.json
 (written atomically) and survive restarts: a job left running/busy is
 requeued on startup because get.py skips songs already downloaded.
-The worker runs ./run.sh NN per batch (never a shell, never user input
+The worker runs songfetch run NN per batch (never a shell, never user input
 in a path or command). If a manual run holds data/run.lock the job
-waits in state "busy". Exit code 75 (YouTube kept refusing; run.sh
+waits in state "busy". Exit code 75 (YouTube kept refusing; songfetch
 already retried internally with 20-minute waits) -> "paused", retry
 reruns the same batch. Exit code 76 (YouTube asks to sign in, waiting
 will not help) pauses the same way. data/block.json says what was
@@ -241,10 +241,7 @@ def _song_candidate(raw):
 
 
 def _wishlist():
-    tools = os.path.join(ROOT, "tools")
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
-    import wishlist
+    from songfetch import wishlist
     return wishlist
 
 
@@ -386,7 +383,7 @@ class JobManager:
         "already owned". A duplicate inside the same request is dropped
         as "already queued". wishlist's own already-queued / already-
         owned drops are preserved untouched. Server layer only: the CLI
-        (tools/) is unchanged."""
+        (songfetch) is unchanged."""
         if not entry.get("found") or not entry.get("tracks"):
             return entry
         try:
@@ -1124,7 +1121,7 @@ class JobManager:
         return None
 
     def _waiting(self, job):
-        """run.sh is sitting out one of its 20-minute pauses."""
+        """songfetch is sitting out one of its 20-minute pauses."""
         return "waiting 20 minutes" in self._log_tail(job["id"], lines=5)
 
     def _read_block(self):
@@ -1284,8 +1281,9 @@ class JobManager:
         env["SONGFETCH_MUSIC"] = self.music_dir
         log_path = os.path.join(self.logs_dir, job["id"] + ".log")
         with open(log_path, "a", encoding="utf8") as log:
-            log.write("=== %s run.sh %s ===\n" % (_now(), batch))
+            log.write("=== %s songfetch run %s ===\n" % (_now(), batch))
             log.flush()
-            proc = subprocess.run(["./run.sh", batch], cwd=ROOT, env=env,
+            proc = subprocess.run([sys.executable, "-m", "songfetch", "run",
+                                   batch], cwd=ROOT, env=env,
                                   stdout=log, stderr=subprocess.STDOUT)
         return proc.returncode

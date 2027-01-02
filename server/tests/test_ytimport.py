@@ -1,6 +1,6 @@
 """PLAN-V2 Phase 4 tests: import a YouTube playlist.
 
-yt-dlp and Deezer are faked (YTDLP_FN / DEEZER_FN); the run.sh runner
+yt-dlp and Deezer are faked (YTDLP_FN / DEEZER_FN); the songfetch runner
 is faked; music, batches and playlists live in temp dirs. No network,
 no real music, no account/cookies anywhere.
 Run from the repo root:  venv/bin/python -m unittest discover -s server/tests -v
@@ -15,7 +15,6 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from mutagen.id3 import ID3, TALB, TIT2, TPE1, TPE2, TRCK  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402

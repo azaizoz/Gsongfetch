@@ -31,16 +31,14 @@
 </p>
 
 > [!IMPORTANT]
-> **Gsongfetch is a fork.** The original album downloader — the scripts in
-> `tools/`, `run.sh` and `setup.sh` — is
+> **Gsongfetch is a fork.** The original album downloader is
 > [**songfetch**](https://github.com/omarbounawarapy/songfetch) by
 > [Omar Bounawara](https://github.com/omarbounawarapy). All credit for the
 > fetching, tagging and sound-checking engine goes to him. This fork adds a
 > personal web app on top of it: a Flask backend (`server/`) and an
 > installable React PWA (`web/`) for browsing, playing, queueing, reviewing
-> and saving albums offline — plus two small, behaviour-preserving changes to
-> the scripts (a reusable lookup function in `wishlist.py`, and final-path
-> recording in `get.py add`).
+> and saving albums offline. `setup.sh` installs the downloader from its own
+> repository, so its fixes arrive here without copying any code.
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="100%"></p>
 
@@ -147,7 +145,7 @@ Under the hood:
   [mutagen](https://mutagen.readthedocs.io). Web state is small JSON files
   under `data/web/`, written atomically.
 - **One download at a time**, exactly like the CLI. The queue runs
-  `./run.sh NN` per batch and reads progress from the batch files,
+  `songfetch run NN` per batch and reads progress from the batch files,
   `data/get_log.jsonl` and `data/verify.jsonl`.
 - **IDs never collide** and never come from user input: track IDs include
   the disc number, identical-tag files get a path-hash suffix, and stream /
@@ -180,7 +178,7 @@ flowchart LR
     subgraph home["🏠 Home PC"]
         FLASK["Flask backend<br/>127.0.0.1:8770"]
         QUEUE["Job queue<br/>data/web/jobs.json"]
-        ENGINE["songfetch engine<br/>wishlist.py → run.sh → get.py"]
+        ENGINE["songfetch engine<br/>wishlist → run"]
         MUSIC[("data/music/<br/>tagged files + covers")]
         REVIEW[("data/review/<br/>doubtful downloads")]
     end
@@ -200,7 +198,7 @@ flowchart LR
 1. **Preview** — the backend reuses the engine's own lookup to show what
    would be queued. Nothing is written yet.
 2. **Queue** — confirming writes the next batch file and queues one job.
-   The worker runs `./run.sh NN`; finished songs are skipped on reruns, so
+   The worker runs `songfetch run NN`; finished songs are skipped on reruns, so
    retrying a paused job continues where it stopped.
 3. **Fetch + tag** — each song is downloaded, converted and tagged with
    title, artist, album, year, genre, disc/track and cover.
@@ -225,10 +223,10 @@ Linux with Python 3.10+, ffmpeg (built with chromaprint for the sound check;
 git clone https://github.com/azaizoz/Gsongfetch.git
 cd Gsongfetch
 ./setup.sh
-cp albums-example.txt albums.txt   # one album per line: artist|album|year|genre
-venv/bin/python tools/wishlist.py albums.txt        # preview what would be queued
-venv/bin/python tools/wishlist.py albums.txt --go   # write the batches
-./run.sh                                            # fetch them
+echo "Portishead|Dummy|1994|Trip Hop" > albums.txt   # one album per line: artist|album|year|genre
+venv/bin/songfetch wishlist albums.txt               # preview what would be queued
+venv/bin/songfetch wishlist albums.txt --go          # write the batches
+venv/bin/songfetch run                               # fetch them
 ```
 
 Stop with Ctrl+C and restart whenever you like: finished songs are skipped,
@@ -239,7 +237,7 @@ songs with an error are retried on the next run, and doubtful ones wait in
 
 ```bash
 cd ~/Gsongfetch
-./setup.sh                                    # yt-dlp venv, if not done yet
+./setup.sh                                    # songfetch + yt-dlp, rerun to update
 venv/bin/pip install -r server/requirements.txt
 cd web && npm install && npm run build && cd ..
 venv/bin/python server/set_password.py         # choose your password (echo off)
@@ -329,13 +327,7 @@ the entry.
 
 ```text
 Gsongfetch/
-├── tools/                  # original engine (Omar's songfetch)
-│   ├── wishlist.py         #   album lookup + batch writing (lookup() reused by the API)
-│   ├── get.py              #   download, tag, verify, add (records data/added.jsonl)
-│   ├── names.py            #   shared paths and naming
-│   └── album_map.py
-├── run.sh                  # batch runner (data/run.lock, exit 75 = YouTube refusing)
-├── setup.sh                # venv + yt-dlp + chromaprint check
+├── setup.sh                # venv with songfetch (the engine) + yt-dlp, chromaprint check
 ├── server/                 # Flask backend (this fork)
 │   ├── app.py              #   routes, auth, CSP, SPA serving
 │   ├── library.py          #   library from files/tags, stream + cover by ID
@@ -362,7 +354,7 @@ cd web && npm run typecheck && npm run build && npm test  # typecheck, build, 10
 ```
 
 Tests run on temporary folders with tagged files made by mutagen; the Deezer
-lookup and the `run.sh` runner are faked. **They never contact YouTube or
+lookup and the songfetch runner are faked. **They never contact YouTube or
 Deezer and never download anything.** The offline flow is additionally
 verified in a real browser against a server that accepts connections but
 never answers: the shell and saved music render in ~0.1s, saved tracks play
