@@ -1,4 +1,4 @@
-"""wishlist.lookup() refactor tests: CLI equivalence, no network.
+"""What the server needs from songfetch.wishlist, no network.
 
 deezer() is mocked; batches go to a temp dir.
 Run from the repo root:  venv/bin/python -m unittest discover -s server/tests -v
@@ -15,9 +15,8 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-import wishlist  # noqa: E402
+from songfetch import wishlist  # noqa: E402
 
 
 def track(tid, title, artist="Portishead", dur=300, tn=1, disc=1):

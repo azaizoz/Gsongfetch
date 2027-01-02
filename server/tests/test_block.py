@@ -1,14 +1,11 @@
-"""YouTube refusals: get.py names them, the job keeps them for the app."""
+"""YouTube refusals: songfetch names them, the job keeps them for the app."""
 import json
 import os
-import sys
 import unittest
 
 from server.tests import test_jobs
+from songfetch import get
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__)))), "tools"))
-import get  # noqa: E402
 
 
 class KindTest(unittest.TestCase):

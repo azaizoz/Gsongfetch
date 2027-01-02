@@ -1,4 +1,4 @@
-"""tools/get.py `add` records final paths in data/added.jsonl.
+"""`songfetch add` records final paths in data/added.jsonl.
 
 Synthetic batch/log/verify/incoming in a temp data folder, run as a
 subprocess exactly like the CLI. No network, nothing downloaded.
@@ -68,7 +68,7 @@ class AddedRecordingTest(unittest.TestCase):
         env = dict(os.environ, SONGFETCH_DATA=self.data,
                    SONGFETCH_MUSIC=self.music)
         return subprocess.run(
-            [sys.executable, os.path.join(ROOT, "tools", "get.py"),
+            [sys.executable, "-m", "songfetch",
              "add", "01"],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
 

@@ -76,7 +76,7 @@ cd web && npm run typecheck && npm run build && npm test
 ```
 
 Tests use temp folders and tagged files made with mutagen; the Deezer
-lookup and the `run.sh` runner are faked. They never contact YouTube or
+lookup and the songfetch runner are faked. They never contact YouTube or
 Deezer and never download anything.
 
 ## Configuration
@@ -133,11 +133,11 @@ cover are never taken from the client — only the Deezer track ID is.
 Queue state lives in `data/web/jobs.json` (written atomically, survives
 restarts; a job left running/busy is requeued on startup because `get.py`
 skips finished songs). Job logs are in `data/web/logs/<job-id>.log`.
-One job runs at a time, FIFO, as `./run.sh NN` per batch.
+One job runs at a time, FIFO, as `songfetch run NN` per batch.
 
 States: `queued` waiting its turn; `running` downloading; `busy` a manual
-`./run.sh` holds `data/run.lock`, so the job waits instead of failing;
-`paused` `run.sh` exited 75 (YouTube kept refusing — it already retried
+`songfetch run` holds `data/run.lock`, so the job waits instead of failing;
+`paused` songfetch exited 75 (YouTube kept refusing — it already retried
 internally with 20-minute waits before giving up, and the Downloads screen
 says so while it waits); `failed` another error; `done`. Retry reruns the
 same batch: `wishlist.py` skips songs any batch already queued, so adding
@@ -168,7 +168,7 @@ Endpoints (all need login; the POST also needs the CSRF token):
 | `GET /api/review/<id>/stream` | Stream that review file (Range supported). ID lookup only; unknown or decided IDs are `404`. |
 | `POST /api/review/<id>` | `{action: "keep"}` moves it into the music folder (`safe(albumArtist)/safe(album)/`, same naming as `get.py add`, collision suffix if needed); `{action: "delete"}` removes the file from the review folder. Bad action `400`, unknown `404`, already decided `409`. |
 
-`tools/get.py add` now records the final path of every file it moves
+`songfetch add` records the final path of every file it moves
 as an append-only row in `data/added.jsonl`
 (`{id, batch, st: music|review, path, when}`); its CLI output is
 unchanged. Keep appends a `st: "music"` row with the final path.

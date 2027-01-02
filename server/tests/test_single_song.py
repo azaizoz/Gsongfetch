@@ -1,6 +1,6 @@
 """PLAN-V2 Phase 2 tests: single-song search, preview, job.
 
-Deezer is faked through DEEZER_FN; the run.sh runner is faked; music
+Deezer is faked through DEEZER_FN; the songfetch runner is faked; music
 and batches live in temp dirs. No network, no real music.
 Run from the repo root:  venv/bin/python -m unittest discover -s server/tests -v
 """
@@ -14,12 +14,11 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from mutagen.id3 import ID3, TALB, TIT2, TPE1, TPE2, TRCK  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
 
-import wishlist  # noqa: E402
+from songfetch import wishlist  # noqa: E402
 from server.app import create_app  # noqa: E402
 
 FRAME = b"\xff\xfb\x90\x00" + b"\x00" * (417 - 4)
