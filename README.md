@@ -373,12 +373,11 @@ and seek, and a slow-but-answering server still reaches the login screen.
 
 ## 📄 Licence
 
-There is **no licence file** in this repository or in the
-[upstream songfetch](https://github.com/omarbounawarapy/songfetch), which
-means default copyright applies: all rights reserved by the respective
-authors, and no permission to copy, modify or redistribute is granted by
-this README. If you are Omar — adding a licence (for example MIT) upstream
-would make forks like this one clean for everyone. The self-hosted fonts
+The downloader, [songfetch](https://github.com/omarbounawarapy/songfetch), is
+under the MIT licence. There is **no licence file** in this repository, so
+default copyright applies to the web app: all rights reserved by its authors,
+and no permission to copy, modify or redistribute is granted by this README.
+The self-hosted fonts
 (DM Sans, Manrope) are under the SIL Open Font License 1.1, with licence
 texts beside them in `web/public/fonts/`.
 
