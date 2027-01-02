@@ -28,6 +28,7 @@ LOGIN = os.path.exists(COOKIES)
 WORKERS, PACE = (3, 5.5) if LOGIN else (1, 13.0)      # PACE = seconds between two video requests, all workers together
 LAST, PACELOCK, LOCK, SLOT = [None], threading.Lock(), threading.Lock(), threading.local()
 GONE, KNOWN, COVERS = set(), {}, {}                   # unavailable uploads; song id -> hit from an album; album covers
+TEMPORARY = r'HTTP Error (429|5\d\d)|try again later|rate.limited'   # YouTube is busy or refusing, the upload is still there: an error to retry
 
 
 def yt(args, timeout):
@@ -145,7 +146,7 @@ def one(t, d):
         try:
             return hit, fetch(t, hit, d)
         except RuntimeError as x:                     # upload gone: take the next best one
-            if not re.search('not available|unavailable|private video|removed|confirm your age|Premium members|members.only', str(x), re.I):
+            if re.search(TEMPORARY, str(x), re.I) or not re.search('not available|unavailable|private video|removed|confirm your age|Premium members|members.only', str(x), re.I):
                 raise
             GONE.add(hit[1])
             hit = find(t)
